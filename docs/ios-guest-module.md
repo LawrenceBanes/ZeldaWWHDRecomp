@@ -27,7 +27,9 @@ On Linux, provide LLVM/Clang, LLD, LLVM nm and a locally obtained iPhoneOS SDK w
 and is never copied into the repository or artifacts. The script emits a framework bundle, checks its
 architecture, iOS load command, exported entry point and empty undefined-symbol table, and writes a private
 manifest. It compiles the game module with the same `WWHD_TVOS` memory-base setting as the UIKit iOS runtime.
-The destination directory must remain local because it contains game-derived executable code.
+I exercised the Linux path with a private declaration-only SDK fixture; validation against a genuine iPhoneOS
+SDK and device dyld loading remain open. The destination directory must remain local because it contains
+game-derived executable code.
 
 `tools/guest/test_module_abi.py` builds and runs the synthetic fixture on the Apple Silicon Xcode runner.
 A separate Linux check builds the fixture as an ELF shared object and exercises its call path; Linux also
