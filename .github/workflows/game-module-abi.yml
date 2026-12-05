@@ -13,6 +13,7 @@ on:
       - "tools/recomp/test_builds.py"
       - "tools/guest/module_abi_fixture/**"
       - "tools/guest/test_module_abi.py"
+      - "tools/guest/build_local_game_module.py"
   pull_request:
     paths:
       - ".github/workflows/game-module-abi.yml"
@@ -24,6 +25,7 @@ on:
       - "tools/recomp/test_builds.py"
       - "tools/guest/module_abi_fixture/**"
       - "tools/guest/test_module_abi.py"
+      - "tools/guest/build_local_game_module.py"
   workflow_dispatch:
 
 permissions:
@@ -39,3 +41,5 @@ jobs:
         run: python3 tools/guest/test_module_abi.py
       - name: Verify game-module code generation
         run: python3 tools/recomp/test_builds.py
+      - name: Check private packager interface
+        run: python3 tools/guest/build_local_game_module.py --help

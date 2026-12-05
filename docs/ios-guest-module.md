@@ -21,6 +21,14 @@ symbols, and an iOS minimum version of 17.0. This verifies compilation, symbol r
 relocations. It does not prove dyld loading on iOS or execution of game functions. The game-derived output
 and its hash remain in the local private workspace and are not included here.
 
+The local pipeline is captured in [`tools/guest/build_local_game_module.py`](../tools/guest/build_local_game_module.py).
+On Linux, provide LLVM/Clang, LLD, LLVM nm and a locally obtained iPhoneOS SDK with `--sdk` (or
+`WWHD_IOS_SDK`), then pass the locally extracted RPX and a private output directory. The SDK is read in place
+and is never copied into the repository or artifacts. The script emits a framework bundle, checks its
+architecture, iOS load command, exported entry point and empty undefined-symbol table, and writes a private
+manifest. It compiles the game module with the same `WWHD_TVOS` memory-base setting as the UIKit iOS runtime.
+The destination directory must remain local because it contains game-derived executable code.
+
 `tools/guest/test_module_abi.py` builds and runs the synthetic fixture on the Apple Silicon Xcode runner.
 A separate Linux check builds the fixture as an ELF shared object and exercises its call path; Linux also
 cross-links the synthetic iOS ARM64 Mach-O. The fixture covers initialization, an internal data relocation,
