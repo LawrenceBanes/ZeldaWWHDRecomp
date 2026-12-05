@@ -55,8 +55,8 @@ For a private local build, supported primary inputs are a user-provided USA, Eur
 Wind Waker HD disc/eShop dump, as `.wud`, `.wux`, `.wua`, Cemu archive, or extracted game folder, subject to the
 documented key requirements for encrypted disc images. The accepted title IDs are USA `00050000-10143500`,
 Europe `00050000-10143600`, Japan `00050000-10143400`; updates are not the supported base input. See
-[`docs/builds.md`](builds.md) and [`tools/installer/README.md`](../tools/installer/README.md). No matching local
-game dump was found in the checked home and mounted-media locations during this mission.
+[`docs/builds.md`](builds.md) and [`tools/installer/README.md`](../tools/installer/README.md). Game files remain
+local; the public CI workflow does not receive them.
 
 The existing local installer compiles and links the game-specific ARM64 code with Apple's SDK/runtime package,
 then copies game files and locally prepared shaders into the app. Cross-compiling that game-specific Apple target

@@ -15,8 +15,9 @@ that folder. The app is made on your Mac from your game, so it is for your own d
 - The device **paired with the Mac** (Xcode > Window > Devices and Simulators). An Apple TV pairs over the network
   (Settings > Remotes and Devices > Remote App and Devices on the TV). An iPhone or iPad pairs with a cable and
   needs Developer Mode.
-- Apple TV 4K (2022, A15) or newer, or an iPhone or iPad on iOS / iPadOS 17 or newer. The A15 Apple TV runs the
-  game, but only just.
+- An ARM64 Apple TV running tvOS 17 or newer, or an ARM64 iPhone/iPad running iOS/iPadOS 17 or newer. These are
+  source/API requirements, not a promise that every device has enough memory or GPU performance; no model allowlist
+  is enforced. Existing upstream measurements are in [tvos/README.md](../tvos/README.md).
 
 ## 1. Build the test release folder
 
