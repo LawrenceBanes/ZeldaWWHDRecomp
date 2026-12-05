@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Statically recompile a Wii U RPX into C.
 
-usage: recomp.py game/code/cking.rpx OUTDIR [--insns-per-file N] [--build NAME] [--mod-hooks] [--preserve-registers] [--decomp-hooks FILE] [--ppc-nan-propagation]
+usage: recomp.py game/code/cking.rpx OUTDIR [--insns-per-file N] [--build NAME] [--mod-hooks] [--game-module] [--preserve-registers] [--decomp-hooks FILE] [--ppc-nan-propagation]
 
 The rpx is identified by its SHA-256 (tools/recomp/builds.py). Functions are named by their
 *canonical* (USA) address, so the runtime refers to the same f_XXXXXXXX whichever build of the game
@@ -143,7 +143,7 @@ class Recompiler:
     raw_stores = 0     # rawstore.py statistics (report.txt)
     single_stores = 0
 
-    def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False):
+    def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False, game_module=False):
         """`build` is which build of the game `path` is (tools/recomp/builds.py); by default it is
         identified by its SHA-256, and an rpx that is none of them is refused."""
         self.build = build or game_builds.identify(path)
@@ -152,6 +152,7 @@ class Recompiler:
         if getattr(self.build, "randomizer", False) and decomp_hooks:
             raise ValueError("randomized builds cannot use decompiled function replacements")
         self.mod_hooks = mod_hooks
+        self.game_module = game_module
         self.preserve_registers = preserve_registers or getattr(self.build, "randomizer", False)
         if getattr(self.build, "randomizer", False):
             from randomizer_compat import RPX_LIMITS
@@ -439,7 +440,10 @@ class Recompiler:
         out = []
         if hooked:
             # runtime hook: callers reach hook_X, which may call the original code (f_X_orig)
-            out.append("void f_%08X(Cpu* __restrict c) { ppc_host_call(c, hook_%08X); }\n" % (name, name))
+            if getattr(self, "game_module", False):
+                out.append("void f_%08X(Cpu* __restrict c) { wwhd_game_hook(c, 0x%08Xu); }\n" % (name, self.sym(start)))
+            else:
+                out.append("void f_%08X(Cpu* __restrict c) { ppc_host_call(c, hook_%08X); }\n" % (name, name))
         if start in self.hooked_rc:
             # decomp build (hooked-body): the hook's original is the decompiled body (or this code, the slot's original)
             out.append("void f_%08X_orig(Cpu* __restrict c) { hookorig_%08X(c); }\n" % (name, name))
@@ -468,7 +472,10 @@ class Recompiler:
             if a in self.labels:
                 out.append("L_%08X: ;" % a)
             if a in self.sites:
-                out.append("    ppc_host_call(c, site_%08X);" % self.sym(a))
+                if getattr(self, "game_module", False):
+                    out.append("    wwhd_game_site(c, 0x%08Xu);" % self.sym(a))
+                else:
+                    out.append("    ppc_host_call(c, site_%08X);" % self.sym(a))
             out.append("    %s /* %08X: %08X */" % (s, a, w))
         # fall through into the next function
         if self.cur_end < self.p.text_hi:
@@ -538,6 +545,8 @@ class Recompiler:
             gqr = ("#define PPC_GQR_STATIC_FLOAT 0x%02X\n" % self.static_float_gqrs()
                    if GQR_STATIC and not self.mod_hooks else "")
             f.write('#pragma once\n%s%s#include "ppc.h"\n\n' % ("#define PPC_CR_CHECK 1\n" if CR_CHECK else "", gqr))
+            if getattr(self, "game_module", False):
+                f.write("void wwhd_game_hook(Cpu* c, uint32_t address);\nvoid wwhd_game_site(Cpu* c, uint32_t address);\n")
             if ppc2c.NAN_PROPAGATION:  # --ppc-nan-propagation: the helpers the float instructions call
                 f.write('#include "ppc_nan.h"\n\n')
             for e in self.sorted_entries:
@@ -595,8 +604,28 @@ class Recompiler:
                 lib, name, _ = self.imports[s]
                 f.write('__attribute__((weak)) void %s(Cpu* c) { hle_unimplemented(c, "%s", "%s"); }\n' % (
                     self.imp_name(s), lib, name))
+        if getattr(self, "game_module", False):
+            self.write_game_module(outdir)
         with _Output(os.path.join(outdir, "imports.json")) as f:
             json.dump([{"slot": s, "lib": l, "name": n, "kind": k} for s, (l, n, k) in sorted(self.imports.items())], f, indent=1)
+
+    def write_game_module(self, outdir):
+        """Write an explicit module descriptor, initialized only after host binding."""
+        with _Output(os.path.join(outdir, "game_module.c")) as f:
+            f.write('#include "funcs.h"\n#include "recomp_table.h"\n#include "guest_addr.h"\n')
+            f.write('#include "wwhd_game_module_abi.h"\n\n')
+            f.write('static const WWHDGameFunctionEntryV1 functions[] = {\n')
+            for e in self.sorted_entries:
+                f.write('    {0x%08Xu, 0u, f_%08X},\n' % (e, self.sym(e)))
+            f.write('};\n')
+            f.write('static const WWHDGameModuleV1 module = {\n')
+            f.write('    sizeof(WWHDGameModuleV1), WWHD_GAME_MODULE_ABI_VERSION, sizeof(Cpu),\n')
+            f.write('    0x%08Xu, functions, %d, 0u,\n' % (self.p.entry, len(self.sorted_entries)))
+            f.write('};\n')
+            f.write('__attribute__((visibility("default"))) const WWHDGameModuleV1 *wwhd_game_module_v1(const WWHDGameHostV1 *host) {\n')
+            f.write('    if (!host || host->size < sizeof(*host) || host->abi_version != WWHD_GAME_MODULE_ABI_VERSION || host->cpu_state_size != sizeof(Cpu)) return 0;\n')
+            f.write('    if (!wwhd_game_module_bind(host)) return 0;\n')
+            f.write('    return &module;\n}\n')
 
     def write_decomp(self, f, outdir):
         """Decomp build: the listed functions the recompiler kept. The runtime's hook_X (generated from the
@@ -692,6 +721,7 @@ if __name__ == "__main__":
     ap.add_argument("--build", help="which build the rpx is, when it should not be identified by "
                                     "its SHA-256 (%s)" % ", ".join(b.name for b in game_builds.all_builds()))
     ap.add_argument("--mod-hooks", action="store_true", default=os.environ.get("WWHD_RECOMP_MOD_HOOKS") == "1")
+    ap.add_argument("--game-module", action="store_true", help="emit the iOS host/guest module ABI")
     ap.add_argument("--randomizer", action="store_true", help="validate and translate a compatible randomized RPX (USA, EU or JP)")
     ap.add_argument("--expected-rpx-sha256", help="randomizer: require the exact RPX checked by setup")
     ap.add_argument("--preserve-registers", action="store_true",
@@ -705,6 +735,8 @@ if __name__ == "__main__":
         ap.error("--randomizer and --build cannot be combined")
     if a.randomizer and a.decomp_hooks:
         ap.error("--randomizer and --decomp-hooks cannot be combined")
+    if a.game_module and a.decomp_hooks:
+        ap.error("--game-module and --decomp-hooks cannot be combined")
     if a.expected_rpx_sha256 and not a.randomizer:
         ap.error("--expected-rpx-sha256 requires --randomizer")
     build = None
@@ -719,4 +751,4 @@ if __name__ == "__main__":
         if build is None:
             sys.exit("unknown build %r; known: %s" % (a.build, ", ".join(b.name for b in game_builds.all_builds())))
     Recompiler(a.rpx, build, mod_hooks=a.mod_hooks, decomp_hooks=a.decomp_hooks,
-               preserve_registers=a.preserve_registers).run(a.outdir, a.insns_per_file)
+               preserve_registers=a.preserve_registers, game_module=a.game_module).run(a.outdir, a.insns_per_file)

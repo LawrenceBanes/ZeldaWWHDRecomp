@@ -6,6 +6,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+struct Cpu { uint64_t argument, result; };
+
 static uint64_t host_call(void *context, uint64_t selector, uint64_t value) {
     unsigned *calls = (unsigned *)context;
     ++*calls;
@@ -40,8 +42,9 @@ int main(int argc, char **argv) {
         module->functions[0].address != module->entry_point || !module->functions[0].function) {
         fprintf(stderr, "guest module ABI validation failed\n"); return 6;
     }
-    uint64_t result = module->functions[0].function(0xA5u);
-    if (result != (0x5741484f53545631ull ^ 0xA5u) || memory[17] != 0xA5u || calls != 1u) {
+    struct Cpu cpu = {0xA5u, 0u};
+    module->functions[0].function(&cpu);
+    if (cpu.result != (0x5741484f53545631ull ^ 0xA5u) || memory[17] != 0xA5u || calls != 1u) {
         fprintf(stderr, "guest function/relocation/memory/callback validation failed\n"); return 7;
     }
     if (munmap(memory, 4096) != 0) { perror("munmap"); return 8; }

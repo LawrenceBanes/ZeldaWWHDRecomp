@@ -69,6 +69,14 @@ double ppc_frsqrte(double x);
 
 #define MUSTTAIL __attribute__((musttail))
 
+#if defined(WWHD_GAME_MODULE)
+/* The game framework is loaded by the native host. Keep all host state behind its versioned
+   callback table rather than importing runtime globals into the guest dylib. */
+void wwhd_game_enter(Cpu* c, uint32_t addr);
+void ppc_preempt(Cpu* c);
+#define PPC_ENTER(a) wwhd_game_enter(c, (a))
+#else
+
 /* optional guest function-entry trace (runtime switch, see runtime/src/trace.cpp) */
 extern int g_ppc_trace;
 void ppc_trace_enter(uint32_t addr);
@@ -87,6 +95,7 @@ void ppc_preempt(Cpu* c);
         if (__builtin_expect(g_core_preempt[c->core], 0)) ppc_preempt(c);     \
     } while (0)
 #endif
+#endif /* WWHD_GAME_MODULE */
 
 /* guest mods (docs/mod-sdk-v2.md; game code generated with recomp.py --mod-hooks): every function body
    checks its flag byte; a set flag means a mod hooks or replaces it, and ppc_mod_run (c->pc = the
@@ -98,14 +107,23 @@ __attribute__((visibility("hidden")))
 extern uint8_t* g_mod_hook_flags;
 void ppc_mod_run(Cpu* c);
 /* Do not mark this branch unlikely: Apple clang 17 can outline a cold hook
-   return into an i1-returning helper, invalidating the void musttail call.
-   Keep the entry branch ordinary so musttail stays in its original function. */
+   return into an i1-returning helper, invalidating the void musttail call. */
+#if defined(WWHD_GAME_MODULE)
+#define PPC_MOD_HOOK(i, a) do {                                               \
+        if (g_mod_hook_flags && g_mod_hook_flags[i]) {                       \
+            if (c->mod_skip != (a)) { c->pc = (a); MUSTTAIL return ppc_mod_run(c); } \
+            c->mod_skip = 0;                                                  \
+        }                                                                     \
+    } while (0)
+#else
+/* Keep the entry branch ordinary so musttail stays in its original function. */
 #define PPC_MOD_HOOK(i, a) do {                                               \
         if (g_mod_hook_flags[i]) {                                           \
             if (c->mod_skip != (a)) { c->pc = (a); MUSTTAIL return ppc_mod_run(c); } \
             c->mod_skip = 0;                                                  \
         }                                                                     \
     } while (0)
+#endif
 
 /* loop back-edge (every backward branch inside a function): a compiler barrier. Guest memory is
    shared with the other guest threads, but the generated loads are plain loads, and Cpu is

@@ -6,12 +6,22 @@ on:
     paths:
       - ".github/workflows/game-module-abi.yml"
       - "runtime/include/wwhd_game_module_abi.h"
+      - "runtime/include/ppc.h"
+      - "runtime/src/game_module_compat.c"
+      - "runtime/src/game_module_libc.c"
+      - "tools/recomp/recomp.py"
+      - "tools/recomp/test_builds.py"
       - "tools/guest/module_abi_fixture/**"
       - "tools/guest/test_module_abi.py"
   pull_request:
     paths:
       - ".github/workflows/game-module-abi.yml"
       - "runtime/include/wwhd_game_module_abi.h"
+      - "runtime/include/ppc.h"
+      - "runtime/src/game_module_compat.c"
+      - "runtime/src/game_module_libc.c"
+      - "tools/recomp/recomp.py"
+      - "tools/recomp/test_builds.py"
       - "tools/guest/module_abi_fixture/**"
       - "tools/guest/test_module_abi.py"
   workflow_dispatch:
@@ -27,3 +37,5 @@ jobs:
       - uses: actions/checkout@v5
       - name: Validate host/guest Mach-O ABI
         run: python3 tools/guest/test_module_abi.py
+      - name: Verify game-module code generation
+        run: python3 tools/recomp/test_builds.py

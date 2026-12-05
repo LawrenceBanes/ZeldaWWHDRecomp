@@ -317,6 +317,28 @@ class NativeBoundaries(unittest.TestCase):
             self.assertNotIn("hook_00001000(c)", emitted)
             self.assertNotIn("site_00001000(c)", emitted)
 
+    def test_game_module_hooks_and_sites_use_numeric_host_events(self):
+        from types import SimpleNamespace
+        from recomp import Recompiler
+        compiler = Recompiler.__new__(Recompiler)
+        compiler.game_module = True
+        compiler.p = SimpleNamespace(text_hi=0x1004, word=lambda _: 0x60000000)
+        compiler.func_end = lambda _: 0x1004
+        compiler.hooks = {0x1000}
+        compiler.sites = {0x1000}
+        compiler.hooked_rc = set()
+        compiler.mod_hooks = False
+        compiler.preserve_registers = False
+        compiler.imm_override = {}
+        compiler.canon_of = {0x1000: 0x1000}
+        compiler.build = SimpleNamespace(canon_code=lambda a: a)
+        emitted, count = compiler.emit_function(0x1000)
+        self.assertEqual(count, 1)
+        self.assertIn("wwhd_game_hook(c, 0x00001000u)", emitted)
+        self.assertIn("wwhd_game_site(c, 0x00001000u)", emitted)
+        self.assertNotIn("hook_00001000", emitted)
+        self.assertNotIn("site_00001000", emitted)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

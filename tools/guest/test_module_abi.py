@@ -24,6 +24,8 @@ def main():
         out = pathlib.Path(temp)
         guest = out / "Guest.dylib"
         host = out / "module-host"
+        compat = out / "game_module_compat.o"
+        libc = out / "game_module_libc.o"
         run(["xcrun", "--sdk", "macosx", "clang", "-target", "arm64-apple-macosx14.0",
              "-isysroot", sdk, "-dynamiclib", "-fvisibility=hidden", "-I", HEADER,
              FIXTURE / "guest.c", "-Wl,-install_name,@rpath/Guest.dylib",
@@ -32,6 +34,14 @@ def main():
              "-isysroot", sdk, "-I", HEADER, FIXTURE / "host.c", "-o", host, "-ldl"])
         run([host, guest])
         run(["file", guest])
+        for source, target in ((ROOT / "runtime/src/game_module_compat.c", compat),
+                               (ROOT / "runtime/src/game_module_libc.c", libc)):
+            run(["xcrun", "--sdk", "macosx", "clang", "-target", "arm64-apple-macosx14.0",
+                 "-isysroot", sdk, "-DWWHD_GAME_MODULE", "-fno-builtin", "-fvisibility=hidden",
+                 "-I", ROOT / "runtime/include", "-c", source, "-o", target])
+        undefined = subprocess.check_output(["xcrun", "--sdk", "macosx", "nm", "-u", compat, libc], text=True)
+        if undefined.strip():
+            raise SystemExit("guest compatibility objects unexpectedly import host symbols:\n" + undefined)
         print("Mach-O guest module ABI fixture passed")
 
 

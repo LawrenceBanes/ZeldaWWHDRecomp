@@ -1,24 +1,32 @@
 # iOS guest module bring-up
 
-Mission 02 starts a game-free Mach-O module boundary in
-[`runtime/include/wwhd_game_module_abi.h`](../runtime/include/wwhd_game_module_abi.h). It is a prototype for
-the translated main game and is deliberately separate from the existing PowerPC code-mod ABI.
+Mission 02 adds a game-free Mach-O module boundary in
+[`runtime/include/wwhd_game_module_abi.h`](../runtime/include/wwhd_game_module_abi.h), a guest-only adapter in
+[`runtime/src/game_module_compat.c`](../runtime/src/game_module_compat.c), and a `recomp.py --game-module`
+emission mode. It remains separate from the existing PowerPC code-mod ABI.
 
-The interface gives a module a versioned host structure, a host-owned guest-memory range, and a function
-table. The module returns its entry point and functions from `wwhd_game_module_v1`. It imports no host
-symbols; relocations within the framework are resolved by dyld, and calls back to the host go through
-function pointers. The synthetic module exercises module initialization, a data relocation, a function-table
-call, a host callback, and a write into host-mapped guest memory.
+The host provides a versioned callback table, the runtime's 4 GiB guest-memory mapping at `PPC_MEM_BASE`,
+and the `Cpu` layout size. The guest init rejects ABI, layout or mapping mismatches before returning its
+entry point and function table. Hook and instruction-site calls carry canonical game addresses through an
+event callback; PPC dispatch, scheduling, traps and imported-function failures use named runtime operations.
+`game_module_compat.c` and `game_module_libc.c` are guest-only. The module does not import host symbols, and
+its strict link does not use `-undefined dynamic_lookup`. No UIKit, Metal or other application-framework
+symbols are imported. `recomp.py` emits an explicitly initialized entry point; the module does not need a
+constructor to run before host binding.
 
-The Linux experiment with the private game archive is informative but not acceptance evidence. LLD can emit
-the game archive as a Mach-O dylib, but `-undefined dynamic_lookup` leaves 475 imports unresolved. Of those,
-273 are game hook functions, 185 are instruction-site callbacks, nine are PPC runtime helpers, three are
-runtime globals, one is the unimplemented-import handler, and four are C library calls. The first four groups
-need a narrow versioned host interface or module-local adapters; they must not be waved through as arbitrary
-imports. The C library symbols need an explicit allowlist and a runtime resolution check.
+I regenerated the local USA translation (39,713 functions / 78 C units), cross-compiled every unit with
+LLVM 23 for `arm64-apple-ios17.0`, and linked the private Guest framework with LLD using its default
+undefined-symbol error behavior. The resulting private Mach-O has one exported entry point, zero undefined
+symbols, and an iOS minimum version of 17.0. This verifies compilation, symbol resolution and link-time
+relocations. It does not prove dyld loading on iOS or execution of game functions. The game-derived output
+and its hash remain in the local private workspace and are not included here.
 
-`tools/guest/test_module_abi.py` builds and runs the fixture on the Apple Silicon Xcode runner. A separate
-Linux check builds the same guest sources as an ELF shared object and exercises the same call path; Linux also
-cross-links the synthetic iOS ARM64 Mach-O module. These checks establish the fixture ABI only. The production
-runtime does not yet load the main game from `Guest.framework`, the complete game-free iOS host has not yet
-been exported with this loader, and no game-bearing IPA has been produced.
+`tools/guest/test_module_abi.py` builds and runs the synthetic fixture on the Apple Silicon Xcode runner.
+A separate Linux check builds the fixture as an ELF shared object and exercises its call path; Linux also
+cross-links the synthetic iOS ARM64 Mach-O. The fixture covers initialization, an internal data relocation,
+a function-table call, a host callback and a write into mapped guest memory.
+
+The production iOS runtime does not yet load the main game from `Guest.framework`. Runtime table, import and
+regional address-map consumption, host event dispatch and end-to-end startup still need integration and
+validation. The game-free host has not yet been exported with this loader, and no game-bearing IPA has been
+produced. This architecture is a validated private link experiment, not a gameplay claim.

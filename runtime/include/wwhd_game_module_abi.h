@@ -15,6 +15,27 @@ extern "C" {
 #define WWHD_GAME_MODULE_ABI_VERSION 1u
 #define WWHD_GAME_MODULE_INIT_SYMBOL "wwhd_game_module_v1"
 
+struct Cpu;
+
+enum WWHDGameHostOperationV1 {
+    WWHD_GAME_OP_DISPATCH = 1,
+    WWHD_GAME_OP_UNIMPLEMENTED,
+    WWHD_GAME_OP_TRAP,
+    WWHD_GAME_OP_TIMEBASE,
+    WWHD_GAME_OP_FRES,
+    WWHD_GAME_OP_FRSQRTE,
+    WWHD_GAME_OP_PREEMPT,
+    WWHD_GAME_OP_TRACE_ENTER,
+    WWHD_GAME_OP_MOD_RUN,
+    WWHD_GAME_OP_MOD_REGISTER,
+    WWHD_GAME_OP_HLE_UNIMPLEMENTED,
+};
+
+enum WWHDGameEventKindV1 {
+    WWHD_GAME_EVENT_HOOK = 1,
+    WWHD_GAME_EVENT_SITE = 2,
+};
+
 typedef struct WWHDGameHostV1 {
     uint32_t size;
     uint32_t abi_version;
@@ -25,9 +46,12 @@ typedef struct WWHDGameHostV1 {
     uint64_t guest_memory_size;
     uint64_t (*host_call)(void *context, uint64_t selector, uint64_t value);
     void (*log)(void *context, const char *message);
+    /* MOD_REGISTER passes the flags array as cpu, the PpcFunc table as a, and count as b. */
+    uint64_t (*runtime)(void *context, uint32_t operation, struct Cpu *cpu, uint64_t a, uint64_t b);
+    void (*event)(void *context, uint32_t kind, uint32_t address, struct Cpu *cpu);
 } WWHDGameHostV1;
 
-typedef uint64_t (*WWHDGameFunctionV1)(uint64_t argument);
+typedef void (*WWHDGameFunctionV1)(struct Cpu *cpu);
 typedef struct WWHDGameFunctionEntryV1 {
     uint32_t address;
     uint32_t flags;
@@ -45,6 +69,10 @@ typedef struct WWHDGameModuleV1 {
 } WWHDGameModuleV1;
 
 typedef const WWHDGameModuleV1 *(*WWHDGameModuleInitV1)(const WWHDGameHostV1 *host);
+
+/* Implemented by the guest compatibility layer. The explicit init function binds callbacks before
+ * exposing the function table; the guest never relies on a constructor running first. */
+int wwhd_game_module_bind(const WWHDGameHostV1 *host);
 
 #ifdef __cplusplus
 }
