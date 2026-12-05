@@ -24,6 +24,30 @@ def output(args):
     return subprocess.check_output(list(map(str, args)), text=True).strip()
 
 
+def required_libsystem_interface(sdk: pathlib.Path, temp: pathlib.Path) -> tuple[pathlib.Path, str]:
+    """Return a real SDK TBD when present, otherwise create a dependency-only local interface.
+
+    The local fallback intentionally exports no symbols. It can add libSystem's required Mach-O
+    dependency, but cannot satisfy or hide an unresolved guest symbol.
+    """
+    for candidate in (sdk / "usr/lib/libSystem.tbd", sdk / "usr/lib/libSystem.B.tbd"):
+        if candidate.is_file():
+            return candidate, "iOS SDK TBD"
+    interface = temp / "libSystem.B.dylib.tbd"
+    interface.write_text("""--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: '/usr/lib/libSystem.B.dylib'
+current-version: 1351.0
+compatibility-version: 1.0
+exports:
+  - targets: [ arm64-ios ]
+    symbols: []
+...
+""")
+    return interface, "local dependency-only TBD (exports no symbols)"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rpx", type=pathlib.Path, help="locally extracted, supported game/code/cking.rpx")
@@ -57,6 +81,8 @@ def main():
     framework.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="wwhd-game-module-objects-") as temp:
         objdir = pathlib.Path(temp)
+        libsystem_interface, libsystem_source = required_libsystem_interface(sdk, objdir)
+        print("libSystem linker interface:", libsystem_interface, "[", libsystem_source, "]", flush=True)
         generated = objdir / "gen"
         run([sys.executable, ROOT / "tools/recomp/recomp.py", args.rpx, generated, "--game-module"])
         sources = sorted(generated.glob("code_*.c")) + [generated / "table.c", generated / "imports.c",
@@ -74,7 +100,7 @@ def main():
         binary = framework / "Guest"
         run([linker, "-dylib", "-arch", "arm64", "-platform_version", "ios", args.minimum_ios,
              sdk_version, "-install_name", "@rpath/Guest.framework/Guest", "-exported_symbol",
-             "_wwhd_game_module_v1", "-o", binary, *objects])
+             "_wwhd_game_module_v1", "-needed_library", libsystem_interface, "-o", binary, *objects])
         undefined = output([nm, "-u", binary])
         if undefined:
             raise SystemExit("Guest.framework has undefined symbols:\n" + undefined)
@@ -88,6 +114,8 @@ def main():
         headers = output(["llvm-objdump", "--macho", "--private-headers", binary])
         if "platform ios" not in headers or ("minos " + args.minimum_ios) not in headers:
             raise SystemExit("Guest.framework platform/minimum-OS load command mismatch")
+        if not has_libsystem_dependency(headers):
+            raise SystemExit("Guest.framework is missing LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib")
         info = {
             "CFBundleExecutable": "Guest",
             "CFBundleIdentifier": "org.wwhdrecomp.guest",
@@ -110,11 +138,20 @@ def main():
             "rpx_sha256": hashlib.sha256(args.rpx.read_bytes()).hexdigest(),
             "guest_sha256": digest,
             "undefined_symbols": 0,
+            "required_dependency": "/usr/lib/libSystem.B.dylib",
+            "libsystem_interface": libsystem_source,
             "exports": exported_names,
         }
         (args.output / "guest-module-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         print(mach)
         print("Guest.framework strict link passed; SHA-256:", digest)
+
+
+def has_libsystem_dependency(load_commands: str) -> bool:
+    for block in re.split(r"(?=^\s*cmd )", load_commands, flags=re.MULTILINE):
+        if "cmd LC_LOAD_DYLIB" in block and "/usr/lib/libSystem.B.dylib" in block:
+            return True
+    return False
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ remain in a private local workspace. It does not sign the app or bypass iOS sign
 """
 import argparse
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,13 @@ def run(command):
 
 def version(value):
     return tuple(int(part) for part in value.split("."))
+
+
+def has_required_libsystem_dependency(load_commands: str) -> bool:
+    for block in re.split(r"(?=^\s*cmd )", load_commands, flags=re.MULTILINE):
+        if "cmd LC_LOAD_DYLIB" in block and "/usr/lib/libSystem.B.dylib" in block:
+            return True
+    return False
 
 
 def package_guest(app: Path, framework: Path, output: Path, game_root: Path | None, objdump: str, nm: str):
@@ -61,6 +69,8 @@ def package_guest(app: Path, framework: Path, output: Path, game_root: Path | No
     if "PLATFORM IOS" not in host_load.upper() or ("minos " + minimum) not in host_load:
         raise ValueError("host executable iOS platform or minimum-OS load command is inconsistent")
     guest_load = run([objdump, "--macho", "--private-headers", guest])
+    if not has_required_libsystem_dependency(guest_load):
+        raise ValueError("Guest.framework must contain LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib")
     expected_install_name = "@rpath/Guest.framework/Guest"
     if expected_install_name not in guest_load:
         raise ValueError("Guest.framework install name must be " + expected_install_name)
