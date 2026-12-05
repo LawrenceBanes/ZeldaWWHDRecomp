@@ -36,7 +36,58 @@ A separate Linux check builds the fixture as an ELF shared object and exercises 
 cross-links the synthetic iOS ARM64 Mach-O. The fixture covers initialization, an internal data relocation,
 a function-table call, a host callback and a write into mapped guest memory.
 
-The production iOS runtime does not yet load the main game from `Guest.framework`. Runtime table, import and
-regional address-map consumption, host event dispatch and end-to-end startup still need integration and
-validation. The game-free host has not yet been exported with this loader, and no game-bearing IPA has been
-produced. This architecture is a validated private link experiment, not a gameplay claim.
+## ABI 2 host integration
+
+Mission 03 changes the module descriptor to ABI version 2. It now carries the imported-function records and
+the regional address-map record alongside the translated function table. Each hooked entry also carries its
+unhooked translated body. `recomp.py --game-module` emits the imports and region identity; import names are
+escaped as C string literals. The exported entry point remains named `wwhd_game_module_v1`; its descriptor
+`abi_version` is authoritative.
+
+The iOS host now has a module-backed code path in `runtime/src/game_module_host.mm`. It loads the embedded
+framework with `NSBundle`, resolves the exported entry with `dlsym`, checks the ABI and address-map records,
+registers function and import tables, reuses the runtime's HLE imports, and explicitly logs any missing HLE.
+`tools/guest/generate_host_glue.py` generates the runtime hook/site registry and the original-function
+trampolines needed by the existing hook implementations. Hook and site callbacks go through the runtime's
+guarded PPC call boundary; original-function trampolines preserve the existing caller's exception boundary.
+Dispatch, scheduling, traps, timebase, floating-point helpers, code mods and HLE failures
+route to their existing runtime operations. Startup checks the local RPX SHA-256 against the bundled module
+before loading the game. A game-free iOS host build is added to `tvos/build_test_package.sh` and the Apple
+workflow.
+
+This integration is **implemented in source, not yet validated by the Xcode 27 workflow or on a device**.
+The Linux machine cannot compile the iOS application because it lacks Xcode, Apple frameworks and a genuine
+iPhoneOS SDK. Only the generated C++ trampolines and event registry have passed a local syntax check. The
+host app has not yet been exported from the updated workflow; no experimental IPA has been assembled.
+
+The iOS host selects a complete `Documents/game` tree when present, otherwise the bundled `game/` tree. Files
+sharing is enabled so the operator can copy the extracted `code/`, `content/` and `meta/` folders into the app's
+Documents directory. Startup milestones go to `Documents/WWHD-startup.log`.
+
+For a private build, download the game-free `WindWakerHD.app` from the Apple workflow artifact, build the
+framework locally with `tools/guest/build_local_game_module.py`, then run:
+
+```sh
+python3 tools/installer/package_guest_ipa.py \
+  --app /private/path/WindWakerHD.app \
+  --guest-framework /private/path/Guest.framework \
+  --game-root /private/path/game \
+  --output /private/path/WindWakerHD-experimental.ipa
+```
+
+`--game-root` is optional when the extracted game is copied later to the app's Files/Documents/game folder.
+The packager checks the host and guest ARM64 Mach-O slices, iOS minimum versions, framework install name,
+host Frameworks rpath and guest undefined-symbol list, then creates and hashes an unsigned IPA. SideStore or
+AltStore must sign it with the operator's personal free-account workflow. No signing, installation or launch
+is claimed by this script.
+
+The local development environment for Mission 03 has no `xcrun`, `xcodebuild`, or genuine iPhoneOS SDK. I
+rebuilt the 39,713-function local USA module against the existing declaration-only SDK fixture after fixing the
+ABI-2 address-map initializer. The private framework is ARM64, has the declared iOS 17 minimum and one export,
+with zero undefined symbols. This is a successful fixture cross-link only, not genuine-SDK validation or
+device-ready evidence. Its output and manifest remain in `/home/larry/WWHD-Mission01-private/` and are not
+included in this repository or CI.
+
+The Apple Silicon Xcode 27 runner must receive only game-free sources and stub metadata; it must not receive
+game-derived translation, assets, the private framework, or IPA files. Synthetic ABI tests do not prove
+production dyld loading, and no physical gameplay result is claimed.

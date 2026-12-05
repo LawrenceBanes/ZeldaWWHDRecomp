@@ -27,7 +27,7 @@ static const WWHDGameFunctionEntryV1 g_functions[] = {
 
 static const WWHDGameModuleV1 g_module = {
     sizeof(WWHDGameModuleV1), WWHD_GAME_MODULE_ABI_VERSION, 752u,
-    0x02000000u, g_functions, 1u, 0u,
+    0x02000000u, g_functions, 1u, 0, 0u, 0, 0u, 0u, 0,
 };
 
 __attribute__((visibility("default")))
@@ -35,7 +35,7 @@ const WWHDGameModuleV1 *wwhd_game_module_v1(const WWHDGameHostV1 *host) {
     if (!host || host->size < sizeof(WWHDGameHostV1) ||
         host->abi_version != WWHD_GAME_MODULE_ABI_VERSION ||
         host->cpu_state_size != g_module.cpu_state_size ||
-        !host->guest_memory || !host->host_call)
+        !host->guest_memory || !host->host_call || !host->runtime || !host->event)
         return 0;
     if (!wwhd_game_module_bind(host)) return 0;
     if (host->log) host->log(host->context, "synthetic guest initialized");
@@ -43,7 +43,8 @@ const WWHDGameModuleV1 *wwhd_game_module_v1(const WWHDGameHostV1 *host) {
 }
 
 int wwhd_game_module_bind(const WWHDGameHostV1 *host) {
-    if (!host || host->size < sizeof(*host) || !host->guest_memory || !host->host_call) return 0;
+    if (!host || host->size < sizeof(*host) || !host->guest_memory || !host->host_call ||
+        !host->runtime || !host->event) return 0;
     g_host = host;
     return 1;
 }

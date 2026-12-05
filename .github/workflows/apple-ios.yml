@@ -30,7 +30,9 @@ jobs:
           xcrun --sdk appletvos --show-sdk-version
 
       - name: Unsigned IPA packager unit checks
-        run: python3 tools/installer/test_package_ipa.py
+        run: |
+          python3 tools/installer/test_package_ipa.py
+          python3 tools/installer/test_package_guest_ipa.py
 
       - name: Apple installer regression checks
         run: |
@@ -39,6 +41,22 @@ jobs:
 
       - name: Build game-free runtimes and package link recipes
         run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime"
+
+      - name: Guard the game-free module-host app
+        run: |
+          app="$RUNNER_TEMP/wwhd-apple-runtime/module-host-app/WindWakerHD.app"
+          test -d "$app"
+          python3 tools/release/guard.py "$app"
+          python3 - "$app" <<'PY'
+          import pathlib, plistlib, sys
+          app = pathlib.Path(sys.argv[1])
+          info = plistlib.loads((app / 'Info.plist').read_bytes())
+          assert info['CFBundleSupportedPlatforms'] == ['iPhoneOS']
+          assert info['MinimumOSVersion'] == '17.0'
+          assert (app / info['CFBundleExecutable']).is_file()
+          assert not (app / 'Frameworks' / 'Guest.framework').exists(), 'synthetic/game guest must not enter public CI artifact'
+          print('game-free iOS module host bundle metadata passed')
+          PY
 
       - name: Guard game-free Apple setup artifact
         run: |
@@ -67,6 +85,8 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: wwhd-game-free-apple-kit-${{ github.sha }}
-          path: ${{ runner.temp }}/wwhd-apple-runtime/dist/WindWakerHD-*/
+          path: |
+            ${{ runner.temp }}/wwhd-apple-runtime/dist/WindWakerHD-*/
+            ${{ runner.temp }}/wwhd-apple-runtime/module-host-app/WindWakerHD.app/
           if-no-files-found: error
           retention-days: 14

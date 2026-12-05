@@ -36,6 +36,15 @@ cmake --build "$OUT/tvos" --target wwhd
 cmake -S . -B "$OUT/ios" "${COMMON[@]}" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0
 cmake --build "$OUT/ios" --target wwhd
+# Compile the production Guest.framework host path with game-free stubgen metadata. This binary is not
+# put in the distributable setup kit: it requires a privately packaged Guest.framework to launch.
+cmake -S . -B "$OUT/ios-module-host" "${COMMON[@]}" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DWWHD_GAME_MODULE_HOST=ON
+cmake --build "$OUT/ios-module-host" --target wwhd
+HOST_APP="$(find "$OUT/ios-module-host" -maxdepth 3 -type d -name 'WindWakerHD.app' -print -quit)"
+if [ -z "$HOST_APP" ]; then echo "iOS module-host app bundle was not produced" >&2; exit 1; fi
+mkdir -p "$OUT/module-host-app"
+cp -R "$HOST_APP" "$OUT/module-host-app/WindWakerHD.app"
 python3 tools/release/package.py --build "$OUT/mac" --platform macos-arm64 --version "$VERSION" --out "$OUT/dist" \
   --toolchain xcode-clt --setup-gui "$OUT/mac/wwhd-setup" --apple-build "$OUT/tvos" --apple-build "$OUT/ios" \
   --no-rando --no-zip

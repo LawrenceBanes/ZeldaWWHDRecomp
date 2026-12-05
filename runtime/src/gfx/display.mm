@@ -1127,7 +1127,22 @@ static void take_screenshot(const PresentPlan& P) {
 }
 
 // Metal, called from swap(): compose and present the TV window (with the GamePad overlay) and the GamePad window
+#ifdef WWHD_GAME_MODULE_HOST
+static std::atomic_flag g_logged_first_guest_frame = ATOMIC_FLAG_INIT;
+#endif
 void present_screens() {
+#ifdef WWHD_GAME_MODULE_HOST
+    if (!g_logged_first_guest_frame.test_and_set(std::memory_order_relaxed)) {
+        id<MTLCommandBuffer> first_frame = command_buffer();
+        [first_frame addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+            if (completed.status == MTLCommandBufferStatusCompleted)
+                LOG("[ios-guest:FIRST_FRAME] first Metal frame completed");
+            else
+                LOG("[ios-guest:E_FIRST_FRAME] first Metal frame ended with status %lu: %s",
+                    (unsigned long)completed.status, completed.error.localizedDescription.UTF8String ?: "no detail");
+        }];
+    }
+#endif
     // the iPhone GamePad picture's time: remote_pad::clock_ns's clock (not its header: this file is one of the
     // inputs of the prepared shaders' identity, cmake/pipeline_identity_inputs.txt)
     const uint64_t present_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(

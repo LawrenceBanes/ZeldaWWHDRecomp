@@ -74,6 +74,9 @@
 #include "mods/save_backup.h"
 #include "mods/save_folder.h"
 #include "runtime.h"
+#ifdef WWHD_GAME_MODULE_HOST
+#include "game_module_host.h"
+#endif
 #include "mods/story_world_arrival.h"
 #include "overlay/editor_panel.h"
 #include "overlay/randomizer_tab.h"
@@ -394,7 +397,7 @@ static void index_game_functions() {
 // or WWHD_LOG_FILE is set: 1 = the default file, a path = that file, 0 = off.
 static void start_log_file(bool error = false) {
     const char* e = getenv("WWHD_LOG_FILE");
-    if (error) e = "1"; // preserve diagnostics even when continuous logging is disabled
+    if (error && (!e || !*e || !strcmp(e, "0"))) e = "1"; // preserve diagnostics when no explicit path was chosen
     if (e && !strcmp(e, "0")) return;
     const bool chosen = e && *e && strcmp(e, "1");  // a path
     std::string saved;
@@ -620,9 +623,12 @@ int main(int argc, char** argv) {
     crash_context::initialize();
     editor_ui::register_tab();  // the world editor's Editor tab (only with --editor)
     randomizer_tab::register_tab();  // Settings > Randomizer (randomized games made in setup)
-    index_game_functions();
     install_crash_handler();
+#ifdef WWHD_GAME_MODULE_HOST
+    start_log_file(true);  // durable startup stages are part of the private iOS handoff diagnostics
+#else
     start_log_file();
+#endif
     {
         // Settings > Graphics > Detailed performance profiling (render_prof.h; WWHD_PROFILE wins)
         std::string saved;
@@ -637,6 +643,12 @@ int main(int argc, char** argv) {
         std::call_once(error_log, [] { if (g_log_fd < 0) start_log_file(true); });
         LOG("[runtime error] %s", message);
     }, std::memory_order_release);
+#ifdef WWHD_GAME_MODULE_HOST
+    LOG("[ios-guest:MEMORY] reserving 4 GiB at %p (iOS PPC base)", PPC_MEM_BASE);
+    mem::init();
+    if (!wwhd_game_module_load()) fatal("[ios-guest:E_STARTUP] Guest.framework initialization failed; see Files/Documents/WWHD-startup.log");
+#endif
+    index_game_functions();
     if (const char* mode = getenv("WWHD_TEST_RUNTIME_ERROR")) {
         if (!strcmp(mode, "fatal")) fatal("synthetic fatal message");
         synthetic_game_frame(nullptr, +[](Cpu*) {
@@ -859,7 +871,9 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < c.size() && i < files.size(); i++) c[i] = {files[i].first, files[i].second};
         player_models::set_choices(c);
     });
+#ifndef WWHD_GAME_MODULE_HOST
     mem::init();
+#endif
     auto valid_mod_memory = [](uint32_t address, size_t size) {
         if (size > 1024 * 1024) return false;
         uint64_t end = uint64_t(address) + size;
@@ -881,6 +895,17 @@ int main(int argc, char** argv) {
 
     LoadedModule m{};
     std::string rpx = randomizer::game_rpx(config::game_dir);
+#ifdef WWHD_GAME_MODULE_HOST
+    try {
+        const std::string actual_hash = mods::hash::sha256_file(rpx);
+        if (actual_hash != g_guest_build_rpx_sha256)
+            fatal("[ios-guest:E_GAME_IDENTITY] %s has SHA-256 %s; Guest.framework requires %s (%s, title %s)",
+                  rpx.c_str(), actual_hash.c_str(), g_guest_build_rpx_sha256, g_guest_build_name,
+                  g_guest_build_title_id);
+    } catch (const std::exception& error) {
+        fatal("[ios-guest:E_GAME_IDENTITY] cannot validate %s: %s", rpx.c_str(), error.what());
+    }
+#endif
     if (!load_rpx(rpx, m)) fatal("cannot load %s", rpx.c_str());
     if (m.entry != g_recomp_entry_point) fatal("%s does not match the recompiled code", rpx.c_str());
     LOG("[boot] loaded %s (%s build, title %s): entry %08X sda %08X sda2 %08X data end %08X", rpx.c_str(),

@@ -113,12 +113,19 @@ option(WWHD_HAS_IOKIT "macOS AppKit host: read generic HID gamepads through IOKi
 # (gfx/host_tvos.mm) instead of the AppKit one; the game is an app bundle. WWHD_TVOS is defined everywhere,
 # the generated game code too (ppc.h: where the guest memory lies).
 set(WWHD_TVOS OFF)
+option(WWHD_GAME_MODULE_HOST "Load game functions from bundled Guest.framework (iOS only)" OFF)
 # An iPad build (-DCMAKE_SYSTEM_NAME=iOS) is the same app: WWHD_TVOS also means that UIKit host there.
 if(CMAKE_SYSTEM_NAME MATCHES "^(tvOS|iOS)$")
   set(WWHD_TVOS ON)
   set(WWHD_HAS_IOKIT OFF CACHE BOOL "" FORCE)
   set(WWHD_EDITOR_MCP OFF CACHE BOOL "" FORCE)
   add_compile_definitions(WWHD_TVOS=1)
+endif()
+if(WWHD_GAME_MODULE_HOST)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    message(FATAL_ERROR "WWHD_GAME_MODULE_HOST is supported only for iOS builds")
+  endif()
+  add_compile_definitions(WWHD_GAME_MODULE_HOST=1)
 endif()
 if(WIN32 AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC" OR WWHD_BUNDLED_DEPS)
   include(cmake/WindowsDependencies.cmake)
@@ -145,10 +152,19 @@ if(WWHD_RANDO)
   add_subdirectory(tools/rando)
 endif()
 
-add_library(gamecode STATIC ${GEN_SOURCES} ${GEN_DIR}/table.c ${GEN_DIR}/imports.c)
-target_include_directories(gamecode PUBLIC runtime/include ${GEN_DIR})
-# exact FP semantics: no contraction into FMA, no fast-math; PowerPC integer arithmetic wraps
-target_compile_options(gamecode PRIVATE -O3 -ffp-contract=off -fno-strict-aliasing -fwrapv -w)
+if(WWHD_GAME_MODULE_HOST)
+  # Runtime code still consumes funcs.h declarations, but the translated functions, import table and
+  # address map arrive only from the private Guest.framework at launch.
+  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+  file(WRITE ${CMAKE_BINARY_DIR}/generated/module_host_empty.c "/* translated code is loaded from Guest.framework */\n")
+  add_library(gamecode STATIC ${CMAKE_BINARY_DIR}/generated/module_host_empty.c)
+  target_include_directories(gamecode PUBLIC runtime/include ${GEN_DIR})
+else()
+  add_library(gamecode STATIC ${GEN_SOURCES} ${GEN_DIR}/table.c ${GEN_DIR}/imports.c)
+  target_include_directories(gamecode PUBLIC runtime/include ${GEN_DIR})
+  # exact FP semantics: no contraction into FMA, no fast-math; PowerPC integer arithmetic wraps
+  target_compile_options(gamecode PRIVATE -O3 -ffp-contract=off -fno-strict-aliasing -fwrapv -w)
+endif()
 option(WWHD_PPC_TRACE "game code checks the function-entry trace switch (WWHD_TRACE_FUNCS and friends)" ON)
 if(NOT WWHD_PPC_TRACE)
   target_compile_definitions(gamecode PRIVATE PPC_NO_TRACE=1)
@@ -383,6 +399,23 @@ set_source_files_properties(runtime/src/gfx/vulkan/shader_translation.cpp
     runtime/src/gfx/vulkan/record_worker.cpp
     runtime/src/gfx/vulkan/handoff_trace.cpp PROPERTIES COMPILE_OPTIONS "")
 set_source_files_properties(runtime/src/button_glyph_font.cpp runtime/src/game_glyph.cpp PROPERTIES COMPILE_OPTIONS "-include;${CEMU_DIR}/cemu_shim.h")
+if(WWHD_GAME_MODULE_HOST)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  set(WWHD_GAME_MODULE_GLUE_DIR ${CMAKE_BINARY_DIR}/generated/game-module-host)
+  set(WWHD_GAME_MODULE_GLUE ${WWHD_GAME_MODULE_GLUE_DIR}/game_module_host_glue.cpp)
+  set(WWHD_GAME_MODULE_EVENTS ${WWHD_GAME_MODULE_GLUE_DIR}/game_module_host_events.cpp)
+  file(GLOB WWHD_MODULE_HOOK_INPUTS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/recomp/hooks*.txt
+       ${CMAKE_SOURCE_DIR}/tools/recomp/builds/*.json)
+  add_custom_command(OUTPUT ${WWHD_GAME_MODULE_GLUE}
+    BYPRODUCTS ${WWHD_GAME_MODULE_EVENTS}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/guest/generate_host_glue.py
+            --funcs ${GEN_DIR}/funcs.h --output ${WWHD_GAME_MODULE_GLUE_DIR}
+    DEPENDS ${GEN_DIR}/funcs.h ${CMAKE_SOURCE_DIR}/tools/guest/generate_host_glue.py
+            ${CMAKE_SOURCE_DIR}/tools/recomp/builds.py ${WWHD_MODULE_HOOK_INPUTS}
+    VERBATIM COMMENT "Generate Guest.framework runtime trampolines and event map")
+  list(APPEND RUNTIME_SOURCES ${WWHD_GAME_MODULE_GLUE} ${WWHD_GAME_MODULE_EVENTS} runtime/src/game_module_host.mm)
+  set_source_files_properties(runtime/src/game_module_host.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+endif()
 if(ANDROID)
   # Android: SDLActivity loads the game as libmain.so and calls its SDL_main (android/)
   add_library(wwhd SHARED ${RUNTIME_SOURCES} ${GX2_SOURCES} ${GFX_SOURCES} ${MOD_GFX_SOURCES} ${IMGUI_METAL})
@@ -417,6 +450,9 @@ elseif(WWHD_TVOS)
     MACOSX_BUNDLE_INFO_PLIST ${WWHD_BUNDLE_PLIST}
     MACOSX_BUNDLE_GUI_IDENTIFIER ${WWHD_BUNDLE_ID}
     MACOSX_BUNDLE_BUNDLE_NAME "Wind Waker HD")
+  if(WWHD_GAME_MODULE_HOST)
+    target_link_options(wwhd PRIVATE "LINKER:-rpath,@executable_path/Frameworks")
+  endif()
   # its icon and Top Shelf images: the game's TV boot image once the game files are in the bundle, else
   # the project's icon (tvos/make_icon.py; sips and actool)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)

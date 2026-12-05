@@ -664,6 +664,7 @@ bool uikit_spatial_start(void (*pull)(int16_t* interleaved, uint32_t frames)) {
 }
 
 static void* run_game(void*) {
+    log_msg("[ios-guest:HOST_LAUNCH] UIKit game thread started");
     NSString* data = gfx::host_tvos_data_dir();
     install_shader_cache(data);
     start_memory_log();
@@ -692,7 +693,20 @@ static void* run_game(void*) {
     }
     finish_setup_save_copy(save);
     use_icloud_save_folder(save);
-    const std::string game = std::string([NSBundle mainBundle].bundlePath.fileSystemRepresentation) + "/game";
+    NSString* documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString* startup_log = [documents stringByAppendingPathComponent:@"WWHD-startup.log"];
+    setenv("WWHD_LOG_FILE", startup_log.fileSystemRepresentation, 1);
+    NSString* external_game = [documents stringByAppendingPathComponent:@"game"];
+    NSString* bundled_game = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"game"];
+    NSFileManager* fm = [NSFileManager defaultManager];
+    BOOL external_ready = [fm fileExistsAtPath:[external_game stringByAppendingPathComponent:@"code/cking.rpx"]] &&
+                          [fm fileExistsAtPath:[external_game stringByAppendingPathComponent:@"content"]] &&
+                          [fm fileExistsAtPath:[external_game stringByAppendingPathComponent:@"meta"]];
+    NSString* game_path = external_ready ? external_game : bundled_game;
+    if (!external_ready && [fm fileExistsAtPath:external_game])
+        log_msg("[ios-guest:E_GAME_ASSETS] Files/Documents/game needs code/cking.rpx, content/, and meta/");
+    log_msg("[ios-guest:RESOURCE_ROOT] game input root: %s", game_path.fileSystemRepresentation);
+    const std::string game = game_path.fileSystemRepresentation;
     std::vector<std::string> args = {g_argc ? g_argv[0] : "WindWakerHD", "--game", game, "--save", save.fileSystemRepresentation};
     for (int i = 1; i < g_argc; i++) args.push_back(g_argv[i]);  // (devicectl launch arguments come after)
     std::vector<char*> argv;

@@ -7,7 +7,10 @@ real binaries).
 """
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import builds  # noqa: E402
@@ -338,6 +341,50 @@ class NativeBoundaries(unittest.TestCase):
         self.assertIn("wwhd_game_site(c, 0x00001000u)", emitted)
         self.assertNotIn("hook_00001000", emitted)
         self.assertNotIn("site_00001000", emitted)
+
+    def test_game_module_descriptor_exports_imports_and_address_map(self):
+        from types import SimpleNamespace
+        from recomp import Recompiler
+        compiler = Recompiler.__new__(Recompiler)
+        compiler.sorted_entries = [0x02000000]
+        compiler.hooks = {0x02000000}
+        compiler.sites = {0x02000004}
+        compiler.imports = {
+            0xC0000000: ("coreinit.rpl", "OSCall", "f"),
+            0xC0000004: ("coreinit.rpl", "__gh_FOPEN_MAX", "d"),
+        }
+        compiler.data_import_addr = {0xC0000004: 0x10000000}
+        compiler.p = SimpleNamespace(entry=0x02000000)
+        compiler.sym = lambda address: address
+        compiler.imp_name = lambda slot: "imp_coreinit_OSCall"
+        with tempfile.TemporaryDirectory() as temp:
+            compiler.write_game_module(temp)
+            generated = (Path(temp) / "game_module.c").read_text()
+        self.assertIn('"coreinit.rpl", "OSCall", 1, imp_coreinit_OSCall', generated)
+        self.assertIn('"coreinit.rpl", "__gh_FOPEN_MAX", 0, 0', generated)
+        self.assertIn("0x10000000u", generated)
+        self.assertIn("0x02000000u, 0u, f_02000000, f_02000000_orig", generated)
+        self.assertIn("{1, 0x02000000u}", generated)
+        self.assertIn("{2, 0x02000004u}", generated)
+        self.assertIn("g_guest_code_steps", generated)
+        self.assertIn("g_guest_build_rpx_sha256", generated)
+        self.assertIn("WWHD_GAME_MODULE_ABI_VERSION", generated)
+
+    def test_host_glue_maps_originals_and_events_by_contract(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            funcs = directory / "funcs.h"
+            funcs.write_text("void f_0200E240(Cpu*);\nvoid f_0200E240_orig(Cpu*);\n")
+            out = directory / "out"
+            subprocess.run([sys.executable, str(root / "tools/guest/generate_host_glue.py"),
+                            "--funcs", str(funcs), "--output", str(out)], check=True)
+            glue = (out / "game_module_host_glue.cpp").read_text()
+            events = (out / "game_module_host_events.cpp").read_text()
+        self.assertIn("wwhd_game_module_call(c, 0x0200E240u, 0)", glue)
+        self.assertIn("wwhd_game_module_call(c, 0x0200E240u, 1)", glue)
+        self.assertIn("WWHD_GAME_EVENT_HOOK, 0x0200E240u, hook_0200E240", events)
+        self.assertIn("WWHD_GAME_EVENT_SITE", events)
 
 
 if __name__ == "__main__":

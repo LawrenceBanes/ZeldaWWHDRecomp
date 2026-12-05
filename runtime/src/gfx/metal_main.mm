@@ -284,6 +284,9 @@ void init() {
     if (!R.device) fatal("no Metal device");
     R.queue = [R.device newCommandQueue];
     display_init();
+#ifdef WWHD_GAME_MODULE_HOST
+    LOG("[ios-guest:GRAPHICS_INIT] Metal device ready: %s", R.device.name.UTF8String);
+#endif
     // GPU-visible guest memory: MEM2 (code data + heaps), runtime objects, foreground bucket, MEM1
     map_guest_range(0x10000000, 0x40000000);
     map_guest_range(0x60000000, 0x10000000);

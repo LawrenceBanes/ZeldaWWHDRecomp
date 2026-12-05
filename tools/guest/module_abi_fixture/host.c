@@ -19,6 +19,15 @@ static void host_log(void *context, const char *message) {
     if (message) fprintf(stderr, "guest: %s\n", message);
 }
 
+static uint64_t host_runtime(void *context, uint32_t operation, struct Cpu *cpu, uint64_t a, uint64_t b) {
+    (void)context; (void)operation; (void)cpu; (void)a; (void)b;
+    return 0;
+}
+
+static void host_event(void *context, uint32_t kind, uint32_t address, struct Cpu *cpu) {
+    (void)context; (void)kind; (void)address; (void)cpu;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     void *image = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
@@ -32,7 +41,7 @@ int main(int argc, char **argv) {
     unsigned calls = 0;
     WWHDGameHostV1 host = {
         sizeof(host), WWHD_GAME_MODULE_ABI_VERSION, 752u, 0u,
-        &calls, memory, 4096u, host_call, host_log,
+        &calls, memory, 4096u, host_call, host_log, host_runtime, host_event,
     };
     const WWHDGameModuleV1 *module = init(&host);
     if (!module || module->size < sizeof(*module) ||

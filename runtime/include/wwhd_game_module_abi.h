@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define WWHD_GAME_MODULE_ABI_VERSION 1u
+#define WWHD_GAME_MODULE_ABI_VERSION 2u
 #define WWHD_GAME_MODULE_INIT_SYMBOL "wwhd_game_module_v1"
 
 struct Cpu;
@@ -56,7 +56,40 @@ typedef struct WWHDGameFunctionEntryV1 {
     uint32_t address;
     uint32_t flags;
     WWHDGameFunctionV1 function;
+    /* Non-null for addresses with a runtime hook: the unhooked translated body. */
+    WWHDGameFunctionV1 original_function;
 } WWHDGameFunctionEntryV1;
+
+typedef struct WWHDGameImportEntryV1 {
+    uint32_t slot;
+    uint32_t address;
+    const char *library;
+    const char *name;
+    int32_t is_function;
+    WWHDGameFunctionV1 function;
+} WWHDGameImportEntryV1;
+
+typedef struct WWHDGameAddressStepV1 { uint32_t start; int32_t delta; } WWHDGameAddressStepV1;
+typedef struct WWHDGameChangedRangeV1 { uint32_t start, end; } WWHDGameChangedRangeV1;
+typedef struct WWHDGameAddressMapV1 {
+    const WWHDGameAddressStepV1 *code_steps;
+    uint32_t code_step_count;
+    const WWHDGameAddressStepV1 *data_steps;
+    uint32_t data_step_count;
+    uint32_t code_lo, code_hi, data_lo, data_hi;
+    const WWHDGameChangedRangeV1 *changed_code;
+    uint32_t changed_code_count;
+    const WWHDGameChangedRangeV1 *removed_code;
+    uint32_t removed_code_count;
+    const char *build_name;
+    const char *title_id;
+    const char *rpx_sha256;
+} WWHDGameAddressMapV1;
+
+typedef struct WWHDGameEventEntryV1 {
+    uint32_t kind;
+    uint32_t address;
+} WWHDGameEventEntryV1;
 
 typedef struct WWHDGameModuleV1 {
     uint32_t size;
@@ -65,7 +98,12 @@ typedef struct WWHDGameModuleV1 {
     uint32_t entry_point;
     const WWHDGameFunctionEntryV1 *functions;
     uint32_t function_count;
+    const WWHDGameImportEntryV1 *imports;
+    uint32_t import_count;
+    const WWHDGameEventEntryV1 *events;
+    uint32_t event_count;
     uint32_t reserved;
+    const WWHDGameAddressMapV1 *address_map;
 } WWHDGameModuleV1;
 
 typedef const WWHDGameModuleV1 *(*WWHDGameModuleInitV1)(const WWHDGameHostV1 *host);

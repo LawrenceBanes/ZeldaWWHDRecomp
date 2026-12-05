@@ -3,6 +3,20 @@
  * strong definitions win wherever the game code is linked in. See runtime/include/guest_addr.h. */
 #include "guest_addr.h"
 
+#if defined(WWHD_GAME_MODULE_HOST)
+const GuestStep *g_guest_code_steps;
+unsigned g_guest_code_step_count;
+const GuestStep *g_guest_data_steps;
+unsigned g_guest_data_step_count;
+uint32_t g_guest_code_lo, g_guest_code_hi, g_guest_data_lo, g_guest_data_hi;
+const GuestChanged *g_guest_changed_code;
+unsigned g_guest_changed_code_count;
+const GuestChanged *g_guest_removed_code;
+unsigned g_guest_removed_code_count;
+const char *g_guest_build_name;
+const char *g_guest_build_title_id;
+const char *g_guest_build_rpx_sha256;
+#else
 __attribute__((weak)) const GuestStep g_guest_code_steps[] = {{0u, 0}};
 __attribute__((weak)) const unsigned g_guest_code_step_count = 1u;
 __attribute__((weak)) const GuestStep g_guest_data_steps[] = {{0u, 0}};
@@ -17,3 +31,4 @@ __attribute__((weak)) const GuestChanged g_guest_changed_code[] = {{0u, 0u}};
 __attribute__((weak)) const unsigned g_guest_changed_code_count = 0;
 __attribute__((weak)) const GuestChanged g_guest_removed_code[] = {{0u, 0u}};
 __attribute__((weak)) const unsigned g_guest_removed_code_count = 0;
+#endif

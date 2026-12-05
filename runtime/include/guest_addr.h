@@ -25,6 +25,20 @@ typedef struct { uint32_t start; int32_t delta; } GuestStep;  /* a run of addres
 #ifdef __cplusplus
 extern "C" {
 #endif
+#if defined(WWHD_GAME_MODULE_HOST)
+extern const GuestStep *g_guest_code_steps;
+extern unsigned g_guest_code_step_count;
+extern const GuestStep *g_guest_data_steps;
+extern unsigned g_guest_data_step_count;
+extern uint32_t g_guest_code_lo, g_guest_code_hi, g_guest_data_lo, g_guest_data_hi;
+extern const GuestChanged *g_guest_changed_code;
+extern unsigned g_guest_changed_code_count;
+extern const GuestChanged *g_guest_removed_code;
+extern unsigned g_guest_removed_code_count;
+extern const char *g_guest_build_name;
+extern const char *g_guest_build_title_id;
+extern const char *g_guest_build_rpx_sha256;
+#else
 extern const GuestStep g_guest_code_steps[];
 extern const unsigned g_guest_code_step_count;
 extern const GuestStep g_guest_data_steps[];
@@ -37,6 +51,7 @@ extern const unsigned g_guest_removed_code_count;
 extern const char g_guest_build_name[];     /* "USA", "EU", ... */
 extern const char g_guest_build_title_id[];
 extern const char g_guest_build_rpx_sha256[];
+#endif
 #ifdef __cplusplus
 }
 #endif

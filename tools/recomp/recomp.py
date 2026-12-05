@@ -616,15 +616,44 @@ class Recompiler:
             f.write('#include "wwhd_game_module_abi.h"\n\n')
             f.write('static const WWHDGameFunctionEntryV1 functions[] = {\n')
             for e in self.sorted_entries:
-                f.write('    {0x%08Xu, 0u, f_%08X},\n' % (e, self.sym(e)))
+                original = 'f_%08X_orig' % self.sym(e) if e in self.hooks else '0'
+                f.write('    {0x%08Xu, 0u, f_%08X, %s},\n' % (e, self.sym(e), original))
             f.write('};\n')
-            f.write('static const WWHDGameModuleV1 module = {\n')
+            f.write('static const WWHDGameImportEntryV1 imports[] = {\n')
+            for s, (lib, name, kind) in sorted(self.imports.items()):
+                fn = self.imp_name(s) if kind == "f" else "0"
+                addr = self.data_import_addr.get(s, s)
+                f.write('    {0x%08Xu, 0x%08Xu, %s, %s, %d, %s},\n' %
+                        (s, addr, json.dumps(lib), json.dumps(name), kind == "f", fn))
+            f.write('};\n')
+            module_events = sorted(
+                [(1, self.sym(address)) for address in self.hooks] +
+                [(2, self.sym(address)) for address in self.sites])
+            f.write('static const WWHDGameEventEntryV1 events[] = {\n')
+            for kind, address in module_events:
+                f.write('    {%d, 0x%08Xu},\n' % (kind, address))
+            f.write('};\n')
+            f.write('static WWHDGameAddressMapV1 address_map;\n')
+            f.write('static WWHDGameModuleV1 module = {\n')
             f.write('    sizeof(WWHDGameModuleV1), WWHD_GAME_MODULE_ABI_VERSION, sizeof(Cpu),\n')
-            f.write('    0x%08Xu, functions, %d, 0u,\n' % (self.p.entry, len(self.sorted_entries)))
+            f.write('    0x%08Xu, functions, %d, imports, %d, events, %d, 0u, &address_map,\n' %
+                    (self.p.entry, len(self.sorted_entries), len(self.imports), len(module_events)))
             f.write('};\n')
             f.write('__attribute__((visibility("default"))) const WWHDGameModuleV1 *wwhd_game_module_v1(const WWHDGameHostV1 *host) {\n')
             f.write('    if (!host || host->size < sizeof(*host) || host->abi_version != WWHD_GAME_MODULE_ABI_VERSION || host->cpu_state_size != sizeof(Cpu)) return 0;\n')
             f.write('    if (!wwhd_game_module_bind(host)) return 0;\n')
+            f.write('    address_map.code_steps = (const WWHDGameAddressStepV1*)g_guest_code_steps;\n')
+            f.write('    address_map.code_step_count = g_guest_code_step_count;\n')
+            f.write('    address_map.data_steps = (const WWHDGameAddressStepV1*)g_guest_data_steps;\n')
+            f.write('    address_map.data_step_count = g_guest_data_step_count;\n')
+            f.write('    address_map.code_lo = g_guest_code_lo; address_map.code_hi = g_guest_code_hi;\n')
+            f.write('    address_map.data_lo = g_guest_data_lo; address_map.data_hi = g_guest_data_hi;\n')
+            f.write('    address_map.changed_code = (const WWHDGameChangedRangeV1*)g_guest_changed_code;\n')
+            f.write('    address_map.changed_code_count = g_guest_changed_code_count;\n')
+            f.write('    address_map.removed_code = (const WWHDGameChangedRangeV1*)g_guest_removed_code;\n')
+            f.write('    address_map.removed_code_count = g_guest_removed_code_count;\n')
+            f.write('    address_map.build_name = g_guest_build_name; address_map.title_id = g_guest_build_title_id;\n')
+            f.write('    address_map.rpx_sha256 = g_guest_build_rpx_sha256;\n')
             f.write('    return &module;\n}\n')
 
     def write_decomp(self, f, outdir):
