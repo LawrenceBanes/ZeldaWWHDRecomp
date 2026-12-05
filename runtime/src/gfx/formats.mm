@@ -1,5 +1,6 @@
 // GX2 surface format mapping. Texel layouts follow Cemu's LatteTextureLoader decoders.
 #include "formats.h"
+#include "runtime.h"
 
 namespace gfx {
 
@@ -17,8 +18,11 @@ static FormatInfo make(MTLPixelFormat p, uint32_t bpb, FormatInfo::Kind kind = F
 bool bc_textures_supported() {
     static const bool supported = [] {
         id<MTLDevice> d = MTLCreateSystemDefaultDevice();
-        if (@available(macOS 11.0, iOS 16.4, tvOS 16.4, *)) return d && d.supportsBCTextureCompression;
-        return true;
+        bool result = true;
+        if (@available(macOS 11.0, iOS 16.4, tvOS 16.4, *)) result = d && d.supportsBCTextureCompression;
+        LOG("[gfx] BC texture path: %s%s", result ? "native BC" : "decode fallback",
+            d ? "" : " (no Metal device)");
+        return result;
     }();
     return supported;
 }

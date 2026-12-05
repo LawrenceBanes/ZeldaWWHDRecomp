@@ -9,8 +9,9 @@ that folder. The app is made on your Mac from your game, so it is for your own d
 - A Mac with Apple silicon, with your game dump.
 - **Xcode 26 or newer**, with the tvOS and iOS platforms (Xcode > Settings > Components; also the Simulator for
   your device, which draws the app's icon), CMake, Ninja and Python 3.
-- **A paid Apple Developer account** signed in to Xcode (Xcode > Settings > Accounts). Free accounts aren't
-  supported yet.
+- Xcode signed in to the Apple account used for signing. Paid team provisioning is needed by the built-in
+  **install on device** flow; an unsigned iOS IPA can instead be signed through a personal sideloading workflow
+  (see below).
 - The device **paired with the Mac** (Xcode > Window > Devices and Simulators). An Apple TV pairs over the network
   (Settings > Remotes and Devices > Remote App and Devices on the TV). An iPhone or iPad pairs with a cable and
   needs Developer Mode.
@@ -95,6 +96,29 @@ switched off when you install, and the setup page warns you first.
 - Shaders the Mac's game hasn't met are compiled on the device when they first appear (a stutter).
 - The Apple TV's iCloud save is new: tell us how it goes.
 - Provisioning profiles expire after a year: build and install again then.
+
+## Personal signing and sideloading (experimental)
+
+The local build can be archived as an unsigned IPA for SideStore, AltStore, or another personal signing tool. This
+does not require a paid Apple Developer membership, jailbreak, or JIT. You still need a Mac with Xcode to compile
+the iOS runtime, Metal shaders, and the app from your local game installation. The IPA contains your game and is
+private; never upload it to Actions, issue trackers, or public releases.
+
+From the setup release folder on that Mac:
+
+```sh
+python3 tools/installer/setup.py --apple-device iphone --apple-no-install --apple-unsigned --apple-icloud-container ""
+python3 tools/installer/package_ipa.py \
+  --app "<setup data directory>/apple/ios/WindWakerHD.app" \
+  --output "$HOME/Documents/WindWakerHD-unsigned.ipa"
+```
+
+The app folder is under setup's `data/apple/ios/` directory; use the actual `data` path printed by setup if its
+location differs. Import the IPA into your chosen sideloading app and sign/install it there. This route is
+experimental: this project has not yet verified SideStore or AltStore installation, background refresh, or
+personal-profile expiry behavior. CloudKit/iCloud entitlements are off by default; saves remain local in the app's
+Application Support directory. The iOS app bundle itself stays read-only and currently carries the game files
+inside `game/`; Files-based game asset import is not implemented.
 
 Please report what you find, with the device, the setup log and what you did. How it works:
 [apple-device-installer.md](apple-device-installer.md).

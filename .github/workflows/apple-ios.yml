@@ -1,0 +1,63 @@
+# Game-free iOS/tvOS runtime build. The package is compiled against stub guest code and contains
+# reusable runtime objects plus the link recipes; it never sees a game dump or extracted assets.
+name: Apple devices (game-free)
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-runtime-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apple-runtime:
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Confirm Apple Silicon and Xcode 27
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk appletvos --show-sdk-version
+
+      - name: Unsigned IPA packager unit checks
+        run: python3 tools/installer/test_package_ipa.py
+
+      - name: Apple installer regression checks
+        run: |
+          python3 tools/installer/test_apple_layout.py
+          python3 tools/installer/test_apple_device_saves.py
+
+      - name: Build game-free runtimes and package link recipes
+        run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime"
+
+      - name: Verify iOS runtime package contains no app or game data
+        run: |
+          package=$(find "$RUNNER_TEMP/wwhd-apple-runtime/dist" -mindepth 1 -maxdepth 1 -type d -name 'WindWakerHD-*' -print -quit)
+          test -n "$package"
+          test -f "$package/sdk/apple/ios/manifest.json"
+          ! find "$package/sdk/apple/ios" -type d \( -name game -o -name Payload -o -name '*.app' \) | grep .
+          python3 - "$package/sdk/apple/ios" <<'PY'
+          import hashlib, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          files = sorted(p for p in root.rglob('*') if p.is_file())
+          assert files, 'empty Apple runtime package'
+          for path in files:
+              print(hashlib.sha256(path.read_bytes()).hexdigest(), path.relative_to(root))
+          PY
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wwhd-ios-runtime-${{ github.sha }}
+          path: ${{ runner.temp }}/wwhd-apple-runtime/dist/WindWakerHD-*/sdk/apple/ios/
+          if-no-files-found: error
+          retention-days: 14
