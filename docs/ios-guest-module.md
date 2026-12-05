@@ -55,10 +55,10 @@ route to their existing runtime operations. Startup checks the local RPX SHA-256
 before loading the game. A game-free iOS host build is added to `tvos/build_test_package.sh` and the Apple
 workflow.
 
-This integration is **implemented in source, not yet validated by the Xcode 27 workflow or on a device**.
-The Linux machine cannot compile the iOS application because it lacks Xcode, Apple frameworks and a genuine
-iPhoneOS SDK. Only the generated C++ trampolines and event registry have passed a local syntax check. The
-host app has not yet been exported from the updated workflow; no experimental IPA has been assembled.
+The production host passes the Xcode 27.1 game-free iOS module-host build and app-bundle guard on the Apple
+Silicon runner. The synthetic host/guest ABI test also passes. This validates host compilation and linkage
+against the genuine runner SDK, but does not establish device dyld loading or gameplay. The Linux machine
+itself still has no Xcode, Apple frameworks or genuine iPhoneOS SDK.
 
 ## Apple CI iteration targets
 
@@ -95,9 +95,12 @@ is claimed by this script.
 The local development environment for Mission 03 has no `xcrun`, `xcodebuild`, or genuine iPhoneOS SDK. I
 rebuilt the 39,713-function local USA module against the existing declaration-only SDK fixture after fixing the
 ABI-2 address-map initializer. The private framework is ARM64, has the declared iOS 17 minimum and one export,
-with zero undefined symbols. This is a successful fixture cross-link only, not genuine-SDK validation or
-device-ready evidence. Its output and manifest remain in `/home/larry/WWHD-Mission01-private/` and are not
-included in this repository or CI.
+with zero undefined symbols. A private unsigned experimental IPA has been assembled with that guest framework
+and the Xcode-built host. The IPA passes ZIP integrity, ARM64, bundle metadata, minimum-version, rpath,
+framework install-name, exported-entry-point, zero-undefined-symbol and unsigned-state checks. Because the
+guest used a declaration-only SDK fixture and no iPhone has loaded the framework, the IPA is not claimed as
+device-ready. The IPA, guest, assets and private manifest remain in `/home/larry/WWHD-Mission01-private/`
+and are not included in this repository or CI.
 
 The Apple Silicon Xcode 27 runner must receive only game-free sources and stub metadata; it must not receive
 game-derived translation, assets, the private framework, or IPA files. Synthetic ABI tests do not prove
