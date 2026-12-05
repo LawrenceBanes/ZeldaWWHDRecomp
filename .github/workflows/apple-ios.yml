@@ -44,16 +44,24 @@ jobs:
         run: |
           package=$(find "$RUNNER_TEMP/wwhd-apple-runtime/dist" -mindepth 1 -maxdepth 1 -type d -name 'WindWakerHD-*' -print -quit)
           test -n "$package"
-          test -f "$package/sdk/apple/ios/manifest.json"
-          test -f "$package/sdk/apple/tvos/manifest.json"
+          test -f "$package/sdk/manifest.json"
           python3 tools/release/guard.py "$package"
-          python3 - "$package/sdk/apple/ios" <<'PY'
+          python3 - "$package" <<'PY'
           import hashlib, pathlib, sys
-          root = pathlib.Path(sys.argv[1])
-          files = sorted(p for p in root.rglob('*') if p.is_file())
-          assert files, 'empty Apple runtime package'
-          for path in files:
-              print(hashlib.sha256(path.read_bytes()).hexdigest(), path.relative_to(root))
+          import json
+          package = pathlib.Path(sys.argv[1])
+          sdk = package / 'sdk'
+          manifest = json.loads((sdk / 'manifest.json').read_text())
+          assert set(manifest.get('apple', {})) == {'ios', 'tvos'}, 'iOS/tvOS link recipes missing'
+          for kind, expected_sdk in (('ios', 'iphoneos'), ('tvos', 'appletvos')):
+              root = sdk / 'apple' / kind
+              assert manifest['apple'][kind]['sdk'] == expected_sdk, f'{kind} SDK recipe mismatch'
+              assert (root / 'Info.plist').is_file(), f'{kind} bundle metadata missing'
+              for subdir in ('obj', 'lib'):
+                  files = sorted(p for p in (root / subdir).rglob('*') if p.is_file())
+                  assert files, f'{kind} runtime {subdir} is empty'
+                  for path in files:
+                      print(hashlib.sha256(path.read_bytes()).hexdigest(), path.relative_to(package))
           PY
 
       - uses: actions/upload-artifact@v6
