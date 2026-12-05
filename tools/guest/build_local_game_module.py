@@ -91,9 +91,12 @@ def main():
         info = {
             "CFBundleExecutable": "Guest",
             "CFBundleIdentifier": "org.wwhdrecomp.guest",
+            "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleName": "Guest",
             "CFBundlePackageType": "FMWK",
+            "CFBundleShortVersionString": "1.0",
             "CFBundleSupportedPlatforms": ["iPhoneOS"],
+            "CFBundleVersion": "1",
             "MinimumOSVersion": args.minimum_ios,
         }
         (framework / "Info.plist").write_bytes(plistlib.dumps(info))

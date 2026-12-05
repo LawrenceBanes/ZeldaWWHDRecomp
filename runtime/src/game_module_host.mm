@@ -36,6 +36,20 @@ std::vector<RecompImport> g_imports;
 std::atomic_flag g_first_guest_dispatch = ATOMIC_FLAG_INIT;
 std::atomic_flag g_first_guest_entry = ATOMIC_FLAG_INIT;
 
+void log_bundle_error(NSError* error, unsigned depth = 0) {
+    if (!error || depth > 8) return;
+    NSString* description = error.localizedDescription ?: @"(no localized description)";
+    NSString* reason = error.localizedFailureReason ?: @"(none)";
+    NSString* suggestion = error.localizedRecoverySuggestion ?: @"(none)";
+    NSString* info = [error.userInfo description] ?: @"(empty)";
+    LOG("[ios-guest:FRAMEWORK_ERROR] depth=%u domain=%s code=%ld description=%s reason=%s recovery=%s userInfo=%s",
+        depth, error.domain.UTF8String ?: "(no domain)", (long)error.code,
+        description.UTF8String ?: "(not UTF-8)", reason.UTF8String ?: "(not UTF-8)",
+        suggestion.UTF8String ?: "(not UTF-8)", info.UTF8String ?: "(not UTF-8)");
+    NSError* underlying = error.userInfo[NSUnderlyingErrorKey];
+    if ([underlying isKindOfClass:[NSError class]]) log_bundle_error(underlying, depth + 1);
+}
+
 [[noreturn]] void module_error(const char* code, const char* detail) {
     fatal("[ios-guest:%s] %s", code, detail);
 }
@@ -244,23 +258,54 @@ void wwhd_game_module_call(Cpu* cpu, uint32_t canonical_address, int original) {
 bool wwhd_game_module_load() {
     LOG("[ios-guest:START] loading bundled Guest.framework");
     NSString* path = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/Guest.framework"];
+    BOOL isDirectory = NO;
+    BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDirectory];
     g_guest_bundle = [NSBundle bundleWithPath:path];
     NSError* error = nil;
-    if (!g_guest_bundle || ![g_guest_bundle loadAndReturnError:&error]) {
-        LOG("[ios-guest:E_FRAMEWORK_LOAD] %s", error.localizedDescription.UTF8String ?: "framework bundle missing");
-        return false;
+    BOOL bundleLoaded = g_guest_bundle && [g_guest_bundle loadAndReturnError:&error];
+    NSString* resolvedPath = g_guest_bundle.bundlePath ?: path;
+    NSString* executable = g_guest_bundle.executablePath;
+    NSDictionary* info = g_guest_bundle.infoDictionary;
+    if (!executable.length) {
+        NSString* executableName = info[@"CFBundleExecutable"];
+        if (executableName.length) executable = [resolvedPath stringByAppendingPathComponent:executableName];
     }
-    NSString* binary = [path stringByAppendingPathComponent:@"Guest"];
-    g_guest_handle = dlopen(binary.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+    NSString* plistPath = [resolvedPath stringByAppendingPathComponent:@"Info.plist"];
+    NSDictionary* rawInfo = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+    NSDictionary* attributes = executable ? [NSFileManager.defaultManager attributesOfItemAtPath:executable error:nil] : nil;
+    LOG("[ios-guest:FRAMEWORK_PATH] requested=%s exists=%d directory=%d resolved=%s executable=%s executableExists=%d executableBytes=%llu plist=%s plistExists=%d bundleID=%s CFBundleExecutable=%s packageType=%s supportedPlatforms=%s minimumOS=%s bundleLoad=%d",
+        path.UTF8String ?: "(null)", exists, isDirectory, resolvedPath.UTF8String ?: "(null)",
+        executable.UTF8String ?: "(missing)", executable ? [NSFileManager.defaultManager fileExistsAtPath:executable] : 0,
+        (unsigned long long)[attributes fileSize], plistPath.UTF8String ?: "(null)",
+        [NSFileManager.defaultManager fileExistsAtPath:plistPath],
+        [rawInfo[@"CFBundleIdentifier"] UTF8String] ?: "(missing)",
+        [rawInfo[@"CFBundleExecutable"] UTF8String] ?: "(missing)",
+        [rawInfo[@"CFBundlePackageType"] UTF8String] ?: "(missing)",
+        [rawInfo[@"CFBundleSupportedPlatforms"] description].UTF8String ?: "(missing)",
+        [rawInfo[@"MinimumOSVersion"] UTF8String] ?: "(missing)", bundleLoaded);
+    if (!bundleLoaded) {
+        LOG("[ios-guest:E_FRAMEWORK_LOAD] NSBundle load failed; preserving full NSError and testing dyld directly");
+        if (error) log_bundle_error(error);
+        else LOG("[ios-guest:FRAMEWORK_ERROR] NSError=(nil)");
+    }
+    if (!executable.length) executable = [resolvedPath stringByAppendingPathComponent:@"Guest"];
+    // NSBundle and dyld can reject different parts of a malformed bundle. Record both results and
+    // accept only a successful dyld load of the expected embedded Mach-O.
+    (void)dlerror();
+    g_guest_handle = dlopen(executable.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
     if (!g_guest_handle) {
-        LOG("[ios-guest:E_DLOPEN] %s", dlerror() ?: "dyld refused Guest.framework");
+        const char* dyldError = dlerror();
+        LOG("[ios-guest:E_DLOPEN] path=%s dlerror=%s", executable.UTF8String ?: "(null)", dyldError ?: "(no dlerror text)");
         return false;
     }
+    if (!bundleLoaded) LOG("[ios-guest:FRAMEWORK_DLOPEN_RECOVERY] NSBundle rejected bundle metadata, but direct dyld loading succeeded");
     auto init = (WWHDGameModuleInitV1)dlsym(g_guest_handle, WWHD_GAME_MODULE_INIT_SYMBOL);
     if (!init) {
-        LOG("[ios-guest:E_SYMBOL] %s", dlerror() ?: "module entry point missing");
+        const char* dyldError = dlerror();
+        LOG("[ios-guest:E_SYMBOL] symbol=%s dlerror=%s", WWHD_GAME_MODULE_INIT_SYMBOL, dyldError ?: "(no dlerror text)");
         return false;
     }
+    LOG("[ios-guest:SYMBOL_OK] resolved %s at %p", WWHD_GAME_MODULE_INIT_SYMBOL, (void*)init);
     WWHDGameHostV1 host = {
         sizeof(WWHDGameHostV1), WWHD_GAME_MODULE_ABI_VERSION, sizeof(Cpu), 0,
         nullptr, PPC_MEM_BASE, 0x100000000ull, host_call, host_log, runtime_call, event_call

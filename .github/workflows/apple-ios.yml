@@ -112,6 +112,27 @@ jobs:
           print('game-free iOS module host bundle metadata passed')
           PY
 
+      - name: Build Xcode synthetic Guest.framework and package through production path
+        run: |
+          python3 tools/guest/build_synthetic_xcode_guest.py "$RUNNER_TEMP/synthetic-guest"
+          python3 tools/installer/package_guest_ipa.py \
+            --app "$RUNNER_TEMP/wwhd-apple-runtime/module-host-app/WindWakerHD.app" \
+            --guest-framework "$RUNNER_TEMP/synthetic-guest/Guest.framework" \
+            --output "$RUNNER_TEMP/synthetic-guest.ipa" \
+            --llvm-objdump "$(xcrun --find llvm-objdump)" \
+            --llvm-nm "$(xcrun --find llvm-nm)"
+          python3 - "$RUNNER_TEMP/synthetic-guest.ipa" <<'PY'
+          import pathlib, sys, zipfile, plistlib
+          p = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              root = 'Payload/WindWakerHD.app/Frameworks/Guest.framework/'
+              info = plistlib.loads(z.read(root + 'Info.plist'))
+              assert info['CFBundleIdentifier'] == 'org.wwhdrecomp.guest'
+              assert z.read(root + 'Guest')[:4] in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf')
+          print('Xcode synthetic module IPA integrity passed')
+          PY
+
       - name: Guard game-free Apple setup artifact
         if: ${{ inputs.build_macos && inputs.build_tvos && inputs.build_ios_runtime }}
         run: |

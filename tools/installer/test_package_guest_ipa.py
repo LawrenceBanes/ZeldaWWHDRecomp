@@ -34,6 +34,10 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
         }))
         framework = root / "Guest.framework"
         bundle(framework, "Guest", "FMWK", "iPhoneOS")
+        framework_info_path = framework / "Info.plist"
+        framework_info = plistlib.loads(framework_info_path.read_bytes())
+        framework_info["CFBundleIdentifier"] = "org.wwhdrecomp.guest"
+        framework_info_path.write_bytes(plistlib.dumps(framework_info))
         game = root / "game"
         (game / "code").mkdir(parents=True)
         (game / "content").mkdir()
@@ -64,6 +68,11 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
             assert archive.testzip() is None
             assert "Payload/WindWakerHD.app/Frameworks/Guest.framework/Guest" in archive.namelist()
             assert "Payload/WindWakerHD.app/game/code/cking.rpx" in archive.namelist()
+            info = plistlib.loads(archive.read("Payload/WindWakerHD.app/Frameworks/Guest.framework/Info.plist"))
+            assert info["CFBundleInfoDictionaryVersion"] == "6.0"
+            assert info["CFBundleShortVersionString"] == "1.0"
+            assert info["CFBundleVersion"] == "1"
+            assert info["CFBundleIdentifier"] == "org.wwhdrecomp.guest"
 
 
 if __name__ == "__main__":

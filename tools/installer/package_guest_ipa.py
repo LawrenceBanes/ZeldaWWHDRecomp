@@ -46,6 +46,10 @@ def package_guest(app: Path, framework: Path, output: Path, game_root: Path | No
     guest = framework / guest_info.get("CFBundleExecutable", "")
     if guest_info.get("CFBundlePackageType") != "FMWK" or not guest.is_file():
         raise ValueError("Guest.framework metadata does not describe a framework executable")
+    if guest_info.get("CFBundleExecutable") != guest.name:
+        raise ValueError("Guest.framework CFBundleExecutable must match its executable filename")
+    if guest_info.get("CFBundleIdentifier") != "org.wwhdrecomp.guest":
+        raise ValueError("Guest.framework bundle identifier must be org.wwhdrecomp.guest")
     if "iPhoneOS" not in guest_info.get("CFBundleSupportedPlatforms", []) or not package_ipa.arm64_macho(guest):
         raise ValueError("Guest.framework must be an iPhoneOS ARM64 Mach-O")
     guest_minimum = guest_info.get("MinimumOSVersion")
@@ -92,6 +96,15 @@ def package_guest(app: Path, framework: Path, output: Path, game_root: Path | No
         dest_framework = frameworks / "Guest.framework"
         if dest_framework.exists(): shutil.rmtree(dest_framework)
         shutil.copytree(framework, dest_framework, symlinks=True)
+        # Match the standard version metadata present in Xcode-produced and working Guest.framework
+        # bundles. Normalize only the staged copy; never change the private framework or Mach-O.
+        staged_info_path = dest_framework / "Info.plist"
+        staged_info = plistlib.loads(staged_info_path.read_bytes())
+        staged_info.setdefault("CFBundleInfoDictionaryVersion", "6.0")
+        staged_info.setdefault("CFBundleShortVersionString", "1.0")
+        staged_info.setdefault("CFBundleVersion", "1")
+        staged_info.setdefault("CFBundleName", "Guest")
+        staged_info_path.write_bytes(plistlib.dumps(staged_info, fmt=plistlib.FMT_XML, sort_keys=True))
         package_ipa.package(staged, output)
     print("Guest.framework: %s" % guest)
     print("Private game assets: %s" % (game_root if game_root else "external Files/Documents/game"))
