@@ -116,10 +116,14 @@ python3 tools/installer/package_ipa.py \
 
 The app folder is under setup's `data/apple/ios/` directory; use the actual `data` path printed by setup if its
 location differs. Import the IPA into your chosen sideloading app and sign/install it there. This route is
-experimental: this project has not yet verified SideStore or AltStore installation, background refresh, or
-personal-profile expiry behavior. CloudKit/iCloud entitlements are off by default; saves remain local in the app's
-Application Support directory. The iOS app bundle itself stays read-only and currently carries the game files
-inside `game/`; Files-based game asset import is not implemented.
+experimental: this project has not yet verified SideStore or AltStore installation or background refresh with this
+app. Apple's [Personal Team limits](https://developer.apple.com/help/account/basics/about-your-developer-account/)
+include 10 App IDs and 3 registered devices (each expire after 7 days), at most 3 installed apps per device, and
+7-day provisioning profiles; the app must be refreshed/reinstalled after profile expiry. SideStore documents the
+same three-app limit for free accounts in its [FAQ](https://docs.sidestore.io/docs/faq.html). CloudKit/iCloud
+entitlements are off by default; saves remain local in the app's Application Support directory. The iOS app bundle
+itself stays read-only and currently carries the game files inside `game/`; Files-based game asset import is not
+implemented.
 
 Please report what you find, with the device, the setup log and what you did. How it works:
 [apple-device-installer.md](apple-device-installer.md).
