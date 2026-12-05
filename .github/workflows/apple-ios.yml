@@ -1,5 +1,5 @@
 # Game-free iOS/tvOS runtime build. The package is compiled against stub guest code and contains
-# reusable runtime objects plus the link recipes; it never sees a game dump or extracted assets.
+# reusable runtime objects plus link recipes in a Mac setup package; it never sees a game dump or extracted assets.
 name: Apple devices (game-free)
 
 on:
@@ -40,12 +40,13 @@ jobs:
       - name: Build game-free runtimes and package link recipes
         run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime"
 
-      - name: Verify iOS runtime package contains no app or game data
+      - name: Guard game-free Apple setup artifact
         run: |
           package=$(find "$RUNNER_TEMP/wwhd-apple-runtime/dist" -mindepth 1 -maxdepth 1 -type d -name 'WindWakerHD-*' -print -quit)
           test -n "$package"
           test -f "$package/sdk/apple/ios/manifest.json"
-          ! find "$package/sdk/apple/ios" -type d \( -name game -o -name Payload -o -name '*.app' \) | grep .
+          test -f "$package/sdk/apple/tvos/manifest.json"
+          python3 tools/release/guard.py "$package"
           python3 - "$package/sdk/apple/ios" <<'PY'
           import hashlib, pathlib, sys
           root = pathlib.Path(sys.argv[1])
@@ -57,7 +58,7 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: wwhd-ios-runtime-${{ github.sha }}
-          path: ${{ runner.temp }}/wwhd-apple-runtime/dist/WindWakerHD-*/sdk/apple/ios/
+          name: wwhd-game-free-apple-kit-${{ github.sha }}
+          path: ${{ runner.temp }}/wwhd-apple-runtime/dist/WindWakerHD-*/
           if-no-files-found: error
           retention-days: 14

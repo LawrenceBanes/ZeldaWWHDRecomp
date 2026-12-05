@@ -48,8 +48,9 @@ thermal run, or oldest-device test was performed for this mission.
 `tools/recomp/stubgen.py` creates placeholder guest symbols. The existing `tvos/build_test_package.sh` compiles
 Mac, tvOS and iOS runtimes against those placeholders, then `tools/release/package.py --apple-build` packages the
 runtime objects and link recipes. The new `apple-ios.yml` workflow runs this on GitHub's Apple Silicon `xcode-27`
-runner and uploads only the game-free iOS runtime SDK artifact. No game input, extracted assets, game-derived
-shader cache, or completed IPA is uploaded by the workflow.
+runner, applies the repository's release guard, and uploads the game-free Mac setup package containing the iOS
+runtime SDK. That package can be used on a Mac with a local dump to avoid rebuilding the placeholder runtime. No
+game input, extracted assets, game-derived shader cache, or completed IPA is uploaded by the workflow.
 
 For a private local build, supported primary inputs are a user-provided USA, European or Japanese version 0
 Wind Waker HD disc/eShop dump, as `.wud`, `.wux`, `.wua`, Cemu archive, or extracted game folder, subject to the
