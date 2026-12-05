@@ -45,6 +45,8 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
         def fake_run(command):
             if "-u" in command:
                 return ""
+            if "-gU" in command:
+                return "0000000000001000 T _wwhd_game_module_v1\n"
             if "--private-headers" in command:
                 binary = Path(command[-1]).name
                 if binary == "WindWakerHD":

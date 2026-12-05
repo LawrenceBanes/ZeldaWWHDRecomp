@@ -67,6 +67,9 @@ def package_guest(app: Path, framework: Path, output: Path, game_root: Path | No
     undefined = run([nm, "-u", guest]).strip()
     if undefined:
         raise ValueError("Guest.framework has unresolved imports:\n" + undefined)
+    exports = run([nm, "-gU", guest])
+    if "_wwhd_game_module_v1" not in exports.split():
+        raise ValueError("Guest.framework does not export _wwhd_game_module_v1")
     if game_root is not None:
         game_root = game_root.resolve()
         for relative in ("code/cking.rpx", "content", "meta/meta.xml"):
