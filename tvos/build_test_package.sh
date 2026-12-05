@@ -17,9 +17,13 @@ BUILD_MACOS=0
 BUILD_TVOS=0
 BUILD_IOS_RUNTIME=0
 TARGET_SELECTED=0
+MODE=all
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --module-host) BUILD_MODULE_HOST=1; TARGET_SELECTED=1 ;;
+    --configure-module-host) BUILD_MODULE_HOST=1; TARGET_SELECTED=1; MODE=configure-host ;;
+    --compile-module-host) BUILD_MODULE_HOST=1; TARGET_SELECTED=1; MODE=compile-host ;;
+    --link-module-host) BUILD_MODULE_HOST=1; TARGET_SELECTED=1; MODE=link-host ;;
     --macos) BUILD_MACOS=1; TARGET_SELECTED=1 ;;
     --tvos) BUILD_TVOS=1; TARGET_SELECTED=1 ;;
     --ios-runtime) BUILD_IOS_RUNTIME=1; TARGET_SELECTED=1 ;;
@@ -49,7 +53,9 @@ if [ "$PACKAGE_SETUP_KIT" -eq 1 ] && [ -e "$OUT/dist" ]; then
 fi
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
-python3 tools/recomp/stubgen.py "$OUT/gen-stub"
+if [ "$MODE" = all ] || [ "$MODE" = configure-host ]; then
+  python3 tools/recomp/stubgen.py "$OUT/gen-stub"
+fi
 COMMON=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DWWHD_VERSION="$VERSION" -DWWHD_RENDERER=METAL
         -DGEN_DIR="$OUT/gen-stub" -DWWHD_BUNDLED_DEPS=ON -DWWHD_BUNDLED_ZSTD=ON)
 if command -v ccache > /dev/null; then
@@ -72,14 +78,28 @@ fi
 if [ "$BUILD_MODULE_HOST" -eq 1 ]; then
   # Compile the production Guest.framework host path with game-free stubgen metadata. This binary
   # requires a privately packaged Guest.framework to launch.
-  cmake -S . -B "$OUT/ios-module-host" "${COMMON[@]}" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DWWHD_GAME_MODULE_HOST=ON
-  cmake --build "$OUT/ios-module-host" --target wwhd
-  HOST_APP="$(find "$OUT/ios-module-host" -maxdepth 3 -type d -name 'WindWakerHD.app' -print -quit)"
-  if [ -z "$HOST_APP" ]; then echo "iOS module-host app bundle was not produced" >&2; exit 1; fi
-  mkdir -p "$OUT/module-host-app"
-  rm -rf "$OUT/module-host-app/WindWakerHD.app"
-  cp -R "$HOST_APP" "$OUT/module-host-app/WindWakerHD.app"
+  if [ "$MODE" = all ] || [ "$MODE" = configure-host ]; then
+    cmake -S . -B "$OUT/ios-module-host" "${COMMON[@]}" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+      -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DWWHD_GAME_MODULE_HOST=ON
+  fi
+  if [ "$MODE" = all ] || [ "$MODE" = compile-host ]; then
+    BUILD_DIR="$OUT/ios-module-host"
+    OBJECT_TARGETS="$BUILD_DIR/wwhd-object-targets.txt"
+    ninja -C "$BUILD_DIR" -t graph wwhd | sed -nE 's/.*label="([^"]+\.o)".*/\1/p' > "$OBJECT_TARGETS"
+    if [ ! -s "$OBJECT_TARGETS" ]; then echo "no iOS module-host object targets found in $BUILD_DIR" >&2; exit 1; fi
+    echo "Compiling $(wc -l < "$OBJECT_TARGETS" | tr -d ' ') iOS module-host object targets"
+    xargs -n 64 ninja -C "$BUILD_DIR" -v < "$OBJECT_TARGETS"
+    ccache --show-stats 2>/dev/null || true
+  fi
+  if [ "$MODE" = all ] || [ "$MODE" = link-host ]; then
+    echo "Linking the iOS module-host app from compiled objects"
+    ninja -C "$OUT/ios-module-host" -v wwhd
+    HOST_APP="$(find "$OUT/ios-module-host" -maxdepth 3 -type d -name 'WindWakerHD.app' -print -quit)"
+    if [ -z "$HOST_APP" ]; then echo "iOS module-host app bundle was not produced" >&2; exit 1; fi
+    mkdir -p "$OUT/module-host-app"
+    rm -rf "$OUT/module-host-app/WindWakerHD.app"
+    cp -R "$HOST_APP" "$OUT/module-host-app/WindWakerHD.app"
+  fi
 fi
 if [ "$PACKAGE_SETUP_KIT" -eq 1 ]; then
   python3 tools/release/package.py --build "$OUT/mac" --platform macos-arm64 --version "$VERSION" --out "$OUT/dist" \

@@ -73,13 +73,23 @@ jobs:
           restore-keys: |
             wwhd-apple-ccache-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build game-free runtimes and package link recipes
+      - name: Configure game-free iOS module host
+        run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime" --configure-module-host
+
+      - name: Compile game-free iOS module-host objects
+        run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime" --compile-module-host
+
+      - name: Link game-free iOS module-host app
+        run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime" --link-module-host
+
+      - name: Build optional Apple runtime targets
+        if: ${{ inputs.build_macos || inputs.build_tvos || inputs.build_ios_runtime }}
         env:
           BUILD_MACOS: ${{ inputs.build_macos }}
           BUILD_TVOS: ${{ inputs.build_tvos }}
           BUILD_IOS_RUNTIME: ${{ inputs.build_ios_runtime }}
         run: |
-          targets=(--module-host)
+          targets=()
           if [[ "$BUILD_MACOS" == "true" ]]; then targets+=(--macos); fi
           if [[ "$BUILD_TVOS" == "true" ]]; then targets+=(--tvos); fi
           if [[ "$BUILD_IOS_RUNTIME" == "true" ]]; then targets+=(--ios-runtime); fi

@@ -68,6 +68,8 @@ setup runtime, tvOS runtime or ordinary iOS runtime. Selecting all three also cr
 Apple setup kit and runs its runtime-object and link-recipe guards. The workflow caches ccache objects under
 an Xcode-version and runner-architecture namespace; ccache validates source, flags and compiler identity
 before reuse. New pushes cancel older runs in the same branch group so the current revision gets the runner.
+The module-host workflow exposes configuration, object compilation and final app linkage as separate steps;
+the latter two print the Ninja commands so C++ and linker failures are distinguishable.
 
 The iOS host selects a complete `Documents/game` tree when present, otherwise the bundled `game/` tree. Files
 sharing is enabled so the operator can copy the extracted `code/`, `content/` and `meta/` folders into the app's
