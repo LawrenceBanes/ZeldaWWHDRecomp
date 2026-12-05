@@ -60,6 +60,15 @@ The Linux machine cannot compile the iOS application because it lacks Xcode, App
 iPhoneOS SDK. Only the generated C++ trampolines and event registry have passed a local syntax check. The
 host app has not yet been exported from the updated workflow; no experimental IPA has been assembled.
 
+## Apple CI iteration targets
+
+The Apple workflow defaults to the iOS module-host app only. Its game-free synthetic ABI, package and
+artifact-integrity checks still run on every iteration. Workflow dispatch can independently add the macOS
+setup runtime, tvOS runtime or ordinary iOS runtime. Selecting all three also creates the existing complete
+Apple setup kit and runs its runtime-object and link-recipe guards. The workflow caches ccache objects under
+an Xcode-version and runner-architecture namespace; ccache validates source, flags and compiler identity
+before reuse. New pushes cancel older runs in the same branch group so the current revision gets the runner.
+
 The iOS host selects a complete `Documents/game` tree when present, otherwise the bundled `game/` tree. Files
 sharing is enabled so the operator can copy the extracted `code/`, `content/` and `meta/` folders into the app's
 Documents directory. Startup milestones go to `Documents/WWHD-startup.log`.

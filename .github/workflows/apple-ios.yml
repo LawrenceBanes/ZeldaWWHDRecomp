@@ -7,13 +7,29 @@ on:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_macos:
+        description: Also build the optional macOS setup runtime
+        type: boolean
+        required: false
+        default: false
+      build_tvos:
+        description: Also build the optional tvOS runtime
+        type: boolean
+        required: false
+        default: false
+      build_ios_runtime:
+        description: Also build the ordinary (non-module-host) iOS runtime
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: apple-runtime-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   apple-runtime:
@@ -33,14 +49,42 @@ jobs:
         run: |
           python3 tools/installer/test_package_ipa.py
           python3 tools/installer/test_package_guest_ipa.py
+          python3 tools/guest/test_module_abi.py
 
       - name: Apple installer regression checks
         run: |
           python3 tools/installer/test_apple_layout.py
           python3 tools/installer/test_apple_device_saves.py
 
+      - name: Ensure ccache is available
+        run: |
+          if ! command -v ccache >/dev/null 2>&1; then brew install ccache; fi
+          ccache --set-config=max_size=5G
+          echo "CCACHE_DIR=$HOME/Library/Caches/ccache" >> "$GITHUB_ENV"
+
+      - name: Identify Xcode cache namespace
+        id: xcode-cache
+        run: echo "version=$({ xcodebuild -version; ccache --version; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: wwhd-apple-ccache-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            wwhd-apple-ccache-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build game-free runtimes and package link recipes
-        run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime"
+        env:
+          BUILD_MACOS: ${{ inputs.build_macos }}
+          BUILD_TVOS: ${{ inputs.build_tvos }}
+          BUILD_IOS_RUNTIME: ${{ inputs.build_ios_runtime }}
+        run: |
+          targets=(--module-host)
+          if [[ "$BUILD_MACOS" == "true" ]]; then targets+=(--macos); fi
+          if [[ "$BUILD_TVOS" == "true" ]]; then targets+=(--tvos); fi
+          if [[ "$BUILD_IOS_RUNTIME" == "true" ]]; then targets+=(--ios-runtime); fi
+          tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime" "${targets[@]}"
+          ccache --show-stats
 
       - name: Guard the game-free module-host app
         run: |
@@ -59,6 +103,7 @@ jobs:
           PY
 
       - name: Guard game-free Apple setup artifact
+        if: ${{ inputs.build_macos && inputs.build_tvos && inputs.build_ios_runtime }}
         run: |
           package=$(find "$RUNNER_TEMP/wwhd-apple-runtime/dist" -mindepth 1 -maxdepth 1 -type d -name 'WindWakerHD-*' -print -quit)
           test -n "$package"
@@ -82,11 +127,19 @@ jobs:
                       print(hashlib.sha256(path.read_bytes()).hexdigest(), path.relative_to(package))
           PY
 
-      - uses: actions/upload-artifact@v6
+      - name: Upload game-free module host app
+        uses: actions/upload-artifact@v6
+        with:
+          name: wwhd-game-free-ios-module-host-${{ github.sha }}
+          path: ${{ runner.temp }}/wwhd-apple-runtime/module-host-app/WindWakerHD.app/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload complete game-free Apple setup kit
+        if: ${{ inputs.build_macos && inputs.build_tvos && inputs.build_ios_runtime }}
+        uses: actions/upload-artifact@v6
         with:
           name: wwhd-game-free-apple-kit-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/wwhd-apple-runtime/dist/WindWakerHD-*/
-            ${{ runner.temp }}/wwhd-apple-runtime/module-host-app/WindWakerHD.app/
+          path: ${{ runner.temp }}/wwhd-apple-runtime/dist/WindWakerHD-*/
           if-no-files-found: error
           retention-days: 14
