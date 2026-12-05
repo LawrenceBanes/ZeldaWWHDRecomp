@@ -11,7 +11,11 @@ cd "$(dirname "$0")/.."
 OUT="${1:-build/apple-test}"
 # the latest release's number, so the mod catalogue's version checks pass
 LATEST="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)"
-VERSION="${WWHD_VERSION:-${LATEST#v}-apple-test}"
+BASE_VERSION="${LATEST#v}"
+# actions/checkout's default shallow clone has no tags. Keep package.py from
+# receiving a leading-dash version (which argparse reads as another option).
+if [ -z "$BASE_VERSION" ]; then BASE_VERSION="0.0.0"; fi
+VERSION="${WWHD_VERSION:-${BASE_VERSION}-apple-test}"
 if [ -e "$OUT/dist" ]; then
   echo "$OUT/dist already exists: move it away or pass another folder" >&2
   exit 1

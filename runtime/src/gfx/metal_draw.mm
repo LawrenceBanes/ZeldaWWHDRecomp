@@ -659,7 +659,7 @@ static void compile_msl(Shader* sh, const char* rawSrc, uint64_t key) {
     const int attempt = ++sh->attempts;
     const bool injectFailure = attempt <= g_test_fail_compiles;
     MTLCompileOptions* opt = [MTLCompileOptions new];
-    if (@available(macOS 15.0, *)) {
+    if (@available(macOS 15.0, iOS 18.0, tvOS 18.0, *)) {
         opt.mathMode = MTLMathModeSafe;
     } else {
 #pragma clang diagnostic push

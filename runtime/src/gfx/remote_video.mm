@@ -120,8 +120,10 @@ bool setup(id<MTLDevice> device, int w, int h) {
                               (id)kCVPixelBufferWidthKey: @(w), (id)kCVPixelBufferHeightKey: @(h),
                               (id)kCVPixelBufferMetalCompatibilityKey: @YES,
                               (id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
-    NSDictionary* spec = @{(id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl: @YES,
-                           (id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @YES};
+    NSMutableDictionary* spec = [NSMutableDictionary dictionaryWithObject:@YES
+        forKey:(id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl];
+    if (@available(macOS 10.9, iOS 17.4, tvOS 17.4, *))
+        spec[(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder] = @YES;
     OSStatus e = VTCompressionSessionCreate(nullptr, w, h, kCMVideoCodecType_H264, (__bridge CFDictionaryRef)spec,
                                             (__bridge CFDictionaryRef)buffers, nullptr, encoded, nullptr, &g_enc.session);
     if (e != noErr) {
