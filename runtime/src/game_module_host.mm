@@ -15,7 +15,7 @@
 
 extern "C" void hle_unimplemented(Cpu*, const char*, const char*);
 extern "C" void ppc_host_call(Cpu*, PpcFunc);
-void ppc_mod_register(unsigned, uint8_t*, const PpcFunc*);
+extern "C" void ppc_mod_register(unsigned, uint8_t*, const PpcFunc*);
 
 static_assert(sizeof(WWHDGameAddressStepV1) == sizeof(GuestStep));
 static_assert(sizeof(WWHDGameChangedRangeV1) == sizeof(GuestChanged));
