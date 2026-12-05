@@ -39,6 +39,12 @@ def package(app, output):
     executable = info.get("CFBundleExecutable")
     if not executable or not (app / executable).is_file():
         raise ValueError("Info.plist does not name an existing app executable")
+    if info.get("CFBundlePackageType") != "APPL":
+        raise ValueError("Info.plist does not identify an iOS application bundle")
+    if not info.get("CFBundleIdentifier"):
+        raise ValueError("Info.plist is missing CFBundleIdentifier")
+    if "iPhoneOS" not in info.get("CFBundleSupportedPlatforms", []):
+        raise ValueError("app bundle is not built for iPhoneOS")
     if not arm64_macho(app / executable):
         raise ValueError("app executable has no ARM64 Mach-O slice")
     minimum = info.get("MinimumOSVersion")

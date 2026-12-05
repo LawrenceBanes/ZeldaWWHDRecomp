@@ -14,7 +14,7 @@ preserves the upstream source, MPL-2.0 license, and notices. The Apple device wo
 | Saves and settings | `host_tvos.mm`, `docs/apple-device-installer.md` | iOS/iPadOS defaults to local `Application Support`; save-copy migration is present. CloudKit and iCloud Drive are opt-in at build time and need entitlements. |
 | Thermal management | `host_tvos.mm` | Uses `ProcessInfo.thermalState` and eases graphics load at high thermal states. Existing periodic memory/thermal diagnostics are documented for tvOS; an iOS device-specific memory ceiling is not assumed. |
 | Shaders and mods | `tools/installer/apple_device.py`, `tvos/bundle_mods.py` | Local build prepares a Metal shader library and can compile enabled code mods into the app. Runtime loading of unsigned executable modules is not part of the design. |
-| Display settings | `runtime/src/gfx/display.mm`, UIKit layer in `host_tvos.mm` | Existing aspect, resolution scale, interpolation and graphics options are reused. Dynamic layer sizing is present; per-device performance settings still need real-device measurement. |
+| Display settings | `runtime/src/gfx/display.mm`, UIKit layer in `host_tvos.mm` | Existing aspect, resolution scale, interpolation and graphics options are reused. Dynamic layer sizing and `UIScreen.maximumFramesPerSecond` reporting are present; per-device performance settings still need real-device measurement. |
 
 ## Texture capability path
 

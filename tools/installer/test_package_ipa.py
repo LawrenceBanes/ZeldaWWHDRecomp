@@ -17,6 +17,8 @@ class PackageIpaTests(unittest.TestCase):
         (app / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleExecutable": "WindWakerHD",
             "CFBundleIdentifier": "org.example.wwhd",
+            "CFBundlePackageType": "APPL",
+            "CFBundleSupportedPlatforms": ["iPhoneOS"],
             "MinimumOSVersion": "17.0",
         }))
         return app

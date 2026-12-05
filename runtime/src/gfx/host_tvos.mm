@@ -34,6 +34,7 @@
 #include "../remote_pad/remote_pad.h"
 #include "../audio_out.h"
 #include "../platform/host.h"
+#include "../interp.h"
 #include <filesystem>
 #include <thread>
 #include <cmath>
@@ -56,6 +57,10 @@ void log_msg(const char* fmt, ...);
     const CGFloat scale = self.window.screen.nativeScale ?: UIScreen.mainScreen.nativeScale;
     layer.contentsScale = scale;
     layer.drawableSize = CGSizeMake(MAX(1.0, self.bounds.size.width * scale), MAX(1.0, self.bounds.size.height * scale));
+#if !TARGET_OS_TV
+    UIScreen* screen = self.window.screen ?: UIScreen.mainScreen;
+    interp::set_display_hz((int)screen.maximumFramesPerSecond);
+#endif
 }
 #if !TARGET_OS_TV
 // The touch screen (iPhone, iPad): one finger at a time. While Settings or the text prompt is up it is the
