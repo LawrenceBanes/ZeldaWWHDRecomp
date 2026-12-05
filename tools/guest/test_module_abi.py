@@ -40,8 +40,9 @@ def main():
                  "-isysroot", sdk, "-DWWHD_GAME_MODULE", "-fno-builtin", "-fvisibility=hidden",
                  "-I", ROOT / "runtime/include", "-c", source, "-o", target])
         undefined = subprocess.check_output(["xcrun", "--sdk", "macosx", "nm", "-u", compat, libc], text=True)
-        if undefined.strip():
-            raise SystemExit("guest compatibility objects unexpectedly import host symbols:\n" + undefined)
+        imported = [line for line in undefined.splitlines() if line.strip() and not line.rstrip().endswith(":")]
+        if imported:
+            raise SystemExit("guest compatibility objects unexpectedly import host symbols:\n" + "\n".join(imported))
         print("Mach-O guest module ABI fixture passed")
 
 
