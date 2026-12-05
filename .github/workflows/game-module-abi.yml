@@ -1,0 +1,29 @@
+name: Game module ABI (game-free)
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/game-module-abi.yml"
+      - "runtime/include/wwhd_game_module_abi.h"
+      - "tools/guest/module_abi_fixture/**"
+      - "tools/guest/test_module_abi.py"
+  pull_request:
+    paths:
+      - ".github/workflows/game-module-abi.yml"
+      - "runtime/include/wwhd_game_module_abi.h"
+      - "tools/guest/module_abi_fixture/**"
+      - "tools/guest/test_module_abi.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macho-loader:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate host/guest Mach-O ABI
+        run: python3 tools/guest/test_module_abi.py
