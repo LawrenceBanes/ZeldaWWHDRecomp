@@ -51,6 +51,7 @@ runtime objects and link recipes. The new `apple-ios.yml` workflow runs this on 
 runner, applies the repository's release guard, and uploads the game-free Mac setup package containing the iOS
 runtime SDK. That package can be used on a Mac with a local dump to avoid rebuilding the placeholder runtime. No
 game input, extracted assets, game-derived shader cache, or completed IPA is uploaded by the workflow.
+The workflow and artifact guard passed on commit `639e8a8f` (run [47496172960](https://github.com/LawrenceBanes/ZeldaWWHDRecomp/actions/runs/47496172960)).
 
 For a private local build, supported primary inputs are a user-provided USA, European or Japanese version 0
 Wind Waker HD disc/eShop dump, as `.wud`, `.wux`, `.wua`, Cemu archive, or extracted game folder, subject to the
@@ -59,11 +60,23 @@ Europe `00050000-10143600`, Japan `00050000-10143400`; updates are not the suppo
 [`docs/builds.md`](builds.md) and [`tools/installer/README.md`](../tools/installer/README.md). Game files remain
 local; the public CI workflow does not receive them.
 
-The existing local installer compiles and links the game-specific ARM64 code with Apple's SDK/runtime package,
-then copies game files and locally prepared shaders into the app. Cross-compiling that game-specific Apple target
-from Linux or Windows would still require compatible Apple SDK headers, libraries, shader tools and packaging;
-no tested toolchain route is present here. The reproducible game-free runtime artifact does not by itself build
-the private game or an installable IPA.
+The Linux cross-compilation path was exercised against the private USA v0 translation. LLVM 23 compiled all 78
+translated C files plus the generated import and function-table files into ARM64 iOS Mach-O objects; the object
+set defined all 39,713 translated functions. A private static archive was produced, and LLD emitted both a
+dynamic-library probe and a dummy-entry executable probe. These probes establish object-format and linker
+feasibility, not a usable game binary: the freestanding compile used local declaration shims rather than Apple
+SDK headers, and the link probes still had 475 unresolved runtime/system symbols. No IPA was produced.
+
+The game-free Xcode 27 job builds the runtime objects and records per-platform link recipes, but it does not
+export Apple's SDK or system framework stubs. Apple's Xcode/SDK terms restrict SDK use to Apple-branded
+computers, so the public runner's SDK is not copied into the artifact for Linux linking. A Linux final link still
+needs a properly available iOS SDK/sysroot, framework stubs, compatible runtime libraries and bundle/signing
+tools; cctools-port and LLD alone do not supply those inputs. The exported iOS recipe was run on Linux with all
+405 CI runtime objects/libraries and the private translated archive. LLD stopped with `framework not found`
+for Metal, QuartzCore, UIKit, Foundation and the other Apple frameworks, then `library not found` for
+`-lcompression` and `-lSystem`, followed by unresolved system symbols including `objc_msgSend`, `tanf` and
+`atanf`. The existing Xcode-based installer path is available, but no game-specific app was linked through it
+for this private input. A complete non-Mac final-link and IPA route remains unresolved; no IPA was produced.
 
 An unsigned IPA archiver is provided at `tools/installer/package_ipa.py`. It validates the bundle's ARM64 Mach-O,
 minimum OS metadata and ZIP integrity, and prints a SHA-256. The source-only CI does not call it on a game-bearing
