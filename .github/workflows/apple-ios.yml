@@ -1,0 +1,176 @@
+# Game-free iOS/tvOS runtime build. The package is compiled against stub guest code and contains
+# reusable runtime objects plus link recipes in a Mac setup package; it never sees a game dump or extracted assets.
+name: Apple devices (game-free)
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_macos:
+        description: Also build the optional macOS setup runtime
+        type: boolean
+        required: false
+        default: false
+      build_tvos:
+        description: Also build the optional tvOS runtime
+        type: boolean
+        required: false
+        default: false
+      build_ios_runtime:
+        description: Also build the ordinary (non-module-host) iOS runtime
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-runtime-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apple-runtime:
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Confirm Apple Silicon and Xcode 27
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk appletvos --show-sdk-version
+
+      - name: Unsigned IPA packager unit checks
+        run: |
+          python3 tools/installer/test_package_ipa.py
+          python3 tools/installer/test_package_guest_ipa.py
+          python3 tools/guest/test_module_abi.py
+
+      - name: Apple installer regression checks
+        run: |
+          python3 tools/installer/test_apple_layout.py
+          python3 tools/installer/test_apple_device_saves.py
+
+      - name: Ensure ccache is available
+        run: |
+          if ! command -v ccache >/dev/null 2>&1; then brew install ccache; fi
+          ccache --set-config=max_size=5G
+          echo "CCACHE_DIR=$HOME/Library/Caches/ccache" >> "$GITHUB_ENV"
+
+      - name: Identify Xcode cache namespace
+        id: xcode-cache
+        run: echo "version=$({ xcodebuild -version; ccache --version; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: wwhd-apple-ccache-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            wwhd-apple-ccache-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Configure game-free iOS module host
+        run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime" --configure-module-host
+
+      - name: Compile game-free iOS module-host objects
+        run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime" --compile-module-host
+
+      - name: Link game-free iOS module-host app
+        run: tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime" --link-module-host
+
+      - name: Build optional Apple runtime targets
+        if: ${{ inputs.build_macos || inputs.build_tvos || inputs.build_ios_runtime }}
+        env:
+          BUILD_MACOS: ${{ inputs.build_macos }}
+          BUILD_TVOS: ${{ inputs.build_tvos }}
+          BUILD_IOS_RUNTIME: ${{ inputs.build_ios_runtime }}
+        run: |
+          targets=()
+          if [[ "$BUILD_MACOS" == "true" ]]; then targets+=(--macos); fi
+          if [[ "$BUILD_TVOS" == "true" ]]; then targets+=(--tvos); fi
+          if [[ "$BUILD_IOS_RUNTIME" == "true" ]]; then targets+=(--ios-runtime); fi
+          tvos/build_test_package.sh "$RUNNER_TEMP/wwhd-apple-runtime" "${targets[@]}"
+          ccache --show-stats
+
+      - name: Guard the game-free module-host app
+        run: |
+          app="$RUNNER_TEMP/wwhd-apple-runtime/module-host-app/WindWakerHD.app"
+          test -d "$app"
+          python3 tools/release/guard.py "$app"
+          python3 - "$app" <<'PY'
+          import pathlib, plistlib, sys
+          app = pathlib.Path(sys.argv[1])
+          info = plistlib.loads((app / 'Info.plist').read_bytes())
+          assert info['CFBundleSupportedPlatforms'] == ['iPhoneOS']
+          assert info['MinimumOSVersion'] == '17.0'
+          assert (app / info['CFBundleExecutable']).is_file()
+          assert not (app / 'Frameworks' / 'Guest.framework').exists(), 'synthetic/game guest must not enter public CI artifact'
+          print('game-free iOS module host bundle metadata passed')
+          PY
+
+      - name: Build Xcode synthetic Guest.framework and package through production path
+        run: |
+          python3 tools/guest/build_synthetic_xcode_guest.py "$RUNNER_TEMP/synthetic-guest"
+          python3 tools/installer/package_guest_ipa.py \
+            --app "$RUNNER_TEMP/wwhd-apple-runtime/module-host-app/WindWakerHD.app" \
+            --guest-framework "$RUNNER_TEMP/synthetic-guest/Guest.framework" \
+            --output "$RUNNER_TEMP/synthetic-guest.ipa" \
+            --llvm-objdump "$(xcrun --find llvm-objdump)" \
+            --llvm-nm "$(xcrun --find llvm-nm)"
+          python3 - "$RUNNER_TEMP/synthetic-guest.ipa" <<'PY'
+          import pathlib, sys, zipfile, plistlib
+          p = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              root = 'Payload/WindWakerHD.app/Frameworks/Guest.framework/'
+              info = plistlib.loads(z.read(root + 'Info.plist'))
+              assert info['CFBundleIdentifier'] == 'org.wwhdrecomp.guest'
+              assert z.read(root + 'Guest')[:4] in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf')
+          print('Xcode synthetic module IPA integrity passed')
+          PY
+
+      - name: Guard game-free Apple setup artifact
+        if: ${{ inputs.build_macos && inputs.build_tvos && inputs.build_ios_runtime }}
+        run: |
+          package=$(find "$RUNNER_TEMP/wwhd-apple-runtime/dist" -mindepth 1 -maxdepth 1 -type d -name 'WindWakerHD-*' -print -quit)
+          test -n "$package"
+          test -f "$package/sdk/manifest.json"
+          python3 tools/release/guard.py "$package"
+          python3 - "$package" <<'PY'
+          import hashlib, pathlib, sys
+          import json
+          package = pathlib.Path(sys.argv[1])
+          sdk = package / 'sdk'
+          manifest = json.loads((sdk / 'manifest.json').read_text())
+          assert set(manifest.get('apple', {})) == {'ios', 'tvos'}, 'iOS/tvOS link recipes missing'
+          for kind, expected_sdk in (('ios', 'iphoneos'), ('tvos', 'appletvos')):
+              root = sdk / 'apple' / kind
+              assert manifest['apple'][kind]['sdk'] == expected_sdk, f'{kind} SDK recipe mismatch'
+              assert (root / 'Info.plist').is_file(), f'{kind} bundle metadata missing'
+              for subdir in ('obj', 'lib'):
+                  files = sorted(p for p in (root / subdir).rglob('*') if p.is_file())
+                  assert files, f'{kind} runtime {subdir} is empty'
+                  for path in files:
+                      print(hashlib.sha256(path.read_bytes()).hexdigest(), path.relative_to(package))
+          PY
+
+      - name: Upload game-free module host app
+        uses: actions/upload-artifact@v6
+        with:
+          name: wwhd-game-free-ios-module-host-${{ github.sha }}
+          path: ${{ runner.temp }}/wwhd-apple-runtime/module-host-app/WindWakerHD.app/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload complete game-free Apple setup kit
+        if: ${{ inputs.build_macos && inputs.build_tvos && inputs.build_ios_runtime }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: wwhd-game-free-apple-kit-${{ github.sha }}
+          path: ${{ runner.temp }}/wwhd-apple-runtime/dist/WindWakerHD-*/
+          if-no-files-found: error
+          retention-days: 14
