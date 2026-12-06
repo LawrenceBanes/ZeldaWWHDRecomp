@@ -113,7 +113,7 @@ using namespace touch_controller;
     (void)event;
     for (UITouch* t in touches) {
         const CGPoint cg=[t locationInView:self];
-        const Point p={(float)cg.x,(float)cg.y};
+        const touch_controller::Point p={(float)cg.x,(float)cg.y};
         if ([self isGear:cg]) { [self showSettings]; continue; }
         if (_editing && [self isDone:cg]) { [self finishLayoutEditing]; continue; }
         if (!_editing && ![self controlsVisible]) continue;
@@ -185,7 +185,7 @@ using namespace touch_controller;
     [self resetTouches]; [self saveSettings];
 }
 - (void)beginLayoutEditing {
-    [self dismissViewControllerAnimated:YES completion:nil];
+    [self.window.rootViewController dismissViewControllerAnimated:YES completion:nil];
     [self resetTouches]; _editing=YES; [self setNeedsDisplay];
 }
 - (void)finishLayoutEditing {
@@ -310,7 +310,7 @@ using namespace touch_controller;
     slider.accessibilityLabel=title; [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged]; [_stack addArrangedSubview:slider];
 }
 - (void)addSwitch:(NSString*)title value:(BOOL)value tag:(NSInteger)tag {
-    UIStackView* row=[UIStackView new]; row.axis=UILayoutConstraintAxisHorizontal; row.alignment=UILayoutConstraintAxisCenter; row.spacing=12;
+    UIStackView* row=[UIStackView new]; row.axis=UILayoutConstraintAxisHorizontal; row.alignment=UIStackViewAlignmentCenter; row.spacing=12;
     UILabel* label=[UILabel new]; label.text=title; label.numberOfLines=0; label.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     UISwitch* toggle=[UISwitch new]; toggle.on=value; toggle.tag=tag; toggle.accessibilityLabel=title;
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
