@@ -6,9 +6,11 @@ Mission 02 adds a game-free Mach-O module boundary in
 emission mode. It remains separate from the existing PowerPC code-mod ABI.
 
 The host provides a versioned callback table, the runtime's 4 GiB guest-memory mapping at `PPC_MEM_BASE`,
-and the `Cpu` layout size. The guest init rejects ABI, layout or mapping mismatches before returning its
-entry point and function table. Hook and instruction-site calls carry canonical game addresses through an
-event callback; PPC dispatch, scheduling, traps and imported-function failures use named runtime operations.
+and the `Cpu` layout size. The guest copies the callback table during initialization so callbacks remain
+valid after the host returns from its initializer. The guest init rejects ABI, layout or mapping mismatches
+before returning its entry point and function table. Hook and instruction-site calls carry canonical game
+addresses through an event callback; PPC dispatch, scheduling, traps and imported-function failures use
+named runtime operations.
 `game_module_compat.c` and `game_module_libc.c` are guest-only. The module does not import host symbols, and
 its strict link does not use `-undefined dynamic_lookup`. No UIKit, Metal or other application-framework
 symbols are imported. `recomp.py` emits an explicitly initialized entry point; the module does not need a

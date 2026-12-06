@@ -10,11 +10,12 @@ static uint32_t operations[4];
 static unsigned operation_count;
 static char logs[16][192];
 static unsigned log_count;
+static void *const expected_context = (void *)(uintptr_t)0x12345678u;
 
 static uint64_t runtime(void *context, uint32_t operation, Cpu *cpu, uint64_t a, uint64_t b) {
-    (void)context;
     (void)cpu;
     (void)b;
+    assert(context == expected_context);
     assert(operation_count < sizeof(operations) / sizeof(operations[0]));
     operations[operation_count++] = operation;
     if (operation == WWHD_GAME_OP_TRACE_ENTER) assert(a == 0x028EA120u);
@@ -22,7 +23,7 @@ static uint64_t runtime(void *context, uint32_t operation, Cpu *cpu, uint64_t a,
 }
 
 static void log_message(void *context, const char *message) {
-    (void)context;
+    assert(context == expected_context);
     assert(log_count < sizeof(logs) / sizeof(logs[0]));
     size_t n = strlen(message);
     assert(n < sizeof(logs[0]));
@@ -30,7 +31,8 @@ static void log_message(void *context, const char *message) {
 }
 
 static void event(void *context, uint32_t kind, uint32_t address, Cpu *cpu) {
-    (void)context; (void)kind; (void)address; (void)cpu;
+    assert(context == expected_context);
+    (void)kind; (void)address; (void)cpu;
 }
 
 static int has_log(const char *phase) {
@@ -46,17 +48,27 @@ int main(void) {
     assert(offsetof(Cpu, f) == 0xB0);
     assert(offsetof(Cpu, pc) == 0x2DC);
     assert(offsetof(Cpu, thread) == 0x2E8);
+    assert(sizeof(WWHDGameHostV1) == 72);
+    assert(offsetof(WWHDGameHostV1, context) == 0x10);
+    assert(offsetof(WWHDGameHostV1, guest_memory) == 0x18);
+    assert(offsetof(WWHDGameHostV1, host_call) == 0x28);
+    assert(offsetof(WWHDGameHostV1, log) == 0x30);
+    assert(offsetof(WWHDGameHostV1, runtime) == 0x38);
+    assert(offsetof(WWHDGameHostV1, event) == 0x40);
 
     WWHDGameHostV1 host = {0};
     host.size = sizeof(host);
     host.abi_version = WWHD_GAME_MODULE_ABI_VERSION;
     host.cpu_state_size = sizeof(Cpu);
+    host.context = expected_context;
     host.guest_memory = PPC_MEM_BASE;
     host.guest_memory_size = 0x100000000ull;
     host.runtime = runtime;
     host.log = log_message;
     host.event = event;
     assert(wwhd_game_module_bind(&host));
+    /* The loader owns the descriptor on its stack. Reuse its storage after bind; callbacks must remain valid. */
+    memset(&host, 0xA5, sizeof(host));
 
     Cpu cpu = {0};
     cpu.pc = 0x028EA120u;
