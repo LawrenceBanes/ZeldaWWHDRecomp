@@ -141,6 +141,39 @@ void timing_checks() {
     sleep(5);
     check("alarm cancellation", timing_callbacks == count);
 }
+
+void coreinit_hle_checks() {
+    Cpu call = *threads::current();
+    auto invoke = [&](const char* name) { PpcFunc fn = hle_find("coreinit", name); if (fn) fn(&call); return fn != nullptr; };
+    auto check = [](const char* name, bool ok) { LOG("[test] coreinit HLE %s %s", name, ok ? "PASS" : "FAIL"); };
+
+    uint32_t src = mem::host_alloc(16, 4), dst = mem::host_alloc(16, 4);
+    for (unsigned i = 0; i < 16; ++i) st8(src + i, (uint8_t)(0x20 + i));
+    call.r[3] = dst; call.r[4] = 0xA5; call.r[5] = 16;
+    bool memset_ok = invoke("memset") && call.r[3] == dst;
+    for (unsigned i = 0; i < 16; ++i) memset_ok &= ld8(dst + i) == 0xA5;
+    check("memset", memset_ok);
+
+    call.r[3] = dst; call.r[4] = src; call.r[5] = 16;
+    bool memcpy_ok = invoke("memcpy") && call.r[3] == dst;
+    for (unsigned i = 0; i < 16; ++i) memcpy_ok &= ld8(dst + i) == (uint8_t)(0x20 + i);
+    check("memcpy", memcpy_ok);
+
+    call.r[3] = 0;
+    check("OSGetCurrentThread", invoke("OSGetCurrentThread") && call.r[3] == threads::current_thread());
+
+    uint32_t mutex = mem::host_alloc(0x20, 4);
+    call.r[3] = mutex;
+    bool mutex_ok = invoke("OSInitMutex") && ld32(mutex) == 0x6D557458;
+    check("OSInitMutex", mutex_ok);
+
+    call.r[3] = call.r[4] = call.r[5] = call.r[6] = 0;
+    bool info_ok = invoke("OSGetSystemInfo");
+    uint32_t info = call.r[3];
+    info_ok = info_ok && info && ld32(info) == 248625000 && ld32(info + 4) == 1243125000 &&
+              ld64(info + 8) == 0 && ld32(info + 0x10) == 0;
+    check("OSGetSystemInfo", info_ok);
+}
 }  // namespace
 
 // called with the scenario time on every controller read (input.mm)
@@ -204,6 +237,11 @@ void tick(double t, bool ended) {
         t >= (getenv("WWHD_TEST_TIMED_WAITS_AT") ? atof(getenv("WWHD_TEST_TIMED_WAITS_AT")) : 0) && threads::current()) {
         timing_done = true;
         timing_checks();
+    }
+    static bool coreinit_hle_done = false;
+    if (!coreinit_hle_done && getenv("WWHD_TEST_COREINIT_HLE") && threads::current()) {
+        coreinit_hle_done = true;
+        coreinit_hle_checks();
     }
 
     // Host-only controller-mode regression script: t:mode (1 GamePad, 2 Pro).

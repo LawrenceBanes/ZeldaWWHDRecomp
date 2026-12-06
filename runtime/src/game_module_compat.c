@@ -149,3 +149,9 @@ void hle_unimplemented(Cpu *c, const char *lib, const char *name) {
     if (g_game_host_bound) (void)g_game_host.runtime(g_game_host.context, WWHD_GAME_OP_HLE_UNIMPLEMENTED, c,
                                                 (uint64_t)(uintptr_t)lib, (uint64_t)(uintptr_t)name);
 }
+
+uintptr_t wwhd_game_module_resolve_hle(const char *lib, const char *name) {
+    if (!g_game_host_bound || !lib || !name) return 0;
+    return (uintptr_t)g_game_host.runtime(g_game_host.context, WWHD_GAME_OP_HLE_RESOLVE, 0,
+                                          (uint64_t)(uintptr_t)lib, (uint64_t)(uintptr_t)name);
+}

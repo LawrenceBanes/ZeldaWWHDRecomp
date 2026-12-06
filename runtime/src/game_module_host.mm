@@ -112,6 +112,11 @@ uint64_t runtime_call(void*, uint32_t op, Cpu* cpu, uint64_t a, uint64_t b) {
         if (!cpu || !a || !b) module_error("E_HLE_IMPORT", "invalid unresolved HLE import callback");
         hle_unimplemented(cpu, (const char*)(uintptr_t)a, (const char*)(uintptr_t)b);
         return 0;
+    case WWHD_GAME_OP_HLE_RESOLVE: {
+        if (!a || !b) module_error("E_HLE_RESOLVE", "invalid HLE lookup strings");
+        PpcFunc fn = hle_find((const char*)(uintptr_t)a, (const char*)(uintptr_t)b);
+        return (uint64_t)(uintptr_t)fn;
+    }
     default:
         module_error("E_RUNTIME_OP", "guest requested an unknown host runtime operation");
     }

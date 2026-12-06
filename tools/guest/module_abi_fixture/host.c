@@ -8,6 +8,8 @@
 
 struct Cpu { uint64_t argument, result; };
 
+static void resolved_memcpy(struct Cpu *cpu) { cpu->result = cpu->argument + 0x100u; }
+
 static uint64_t host_call(void *context, uint64_t selector, uint64_t value) {
     unsigned *calls = (unsigned *)context;
     ++*calls;
@@ -20,7 +22,12 @@ static void host_log(void *context, const char *message) {
 }
 
 static uint64_t host_runtime(void *context, uint32_t operation, struct Cpu *cpu, uint64_t a, uint64_t b) {
-    (void)context; (void)operation; (void)cpu; (void)a; (void)b;
+    (void)cpu;
+    if (operation == WWHD_GAME_OP_HLE_RESOLVE) {
+        if (a && b && __builtin_strcmp((const char *)(uintptr_t)a, "coreinit") == 0 &&
+            __builtin_strcmp((const char *)(uintptr_t)b, "memcpy") == 0)
+            return (uint64_t)(uintptr_t)resolved_memcpy;
+    }
     return 0;
 }
 

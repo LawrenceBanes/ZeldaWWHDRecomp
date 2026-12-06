@@ -476,7 +476,7 @@ class Recompiler:
             # decomp build (hooked-body): the hook's original is the decompiled body (or this code, the slot's original)
             out.append("void f_%08X_orig(Cpu* __restrict c) { hookorig_%08X(c); }\n" % (name, name))
         out += ["void %s(Cpu* __restrict c) {" % fname, "    PPC_ENTER(0x%08Xu);" % start]
-        if self.entry_diagnostics and self.game_module and start == 0x028EA120:
+        if getattr(self, "entry_diagnostics", False) and self.game_module and start == 0x028EA120:
             out.append("    wwhd_game_entry_diag(c, 0x028EA120u, 0u, c->r[1], c->lr);")
         if self.mod_hooks:
             # guest mods: the check sits in the game's code (f_X, or f_X_orig behind a port hook), so the
@@ -506,12 +506,12 @@ class Recompiler:
                     out.append("    wwhd_game_site(c, 0x%08Xu);" % self.sym(a))
                 else:
                     out.append("    ppc_host_call(c, site_%08X);" % self.sym(a))
-            if self.entry_diagnostics and self.game_module and start == 0x028EA120:
+            if getattr(self, "entry_diagnostics", False) and self.game_module and start == 0x028EA120:
                 probe = entry_diagnostic_probe(a, after=False)
                 if probe:
                     out.append(probe)
             out.append("    %s /* %08X: %08X */" % (s, a, w))
-            if self.entry_diagnostics and self.game_module and start == 0x028EA120:
+            if getattr(self, "entry_diagnostics", False) and self.game_module and start == 0x028EA120:
                 probe = entry_diagnostic_probe(a, after=True)
                 if probe:
                     out.append(probe)
@@ -638,22 +638,41 @@ class Recompiler:
                 f.write("extern void ppc_mod_register(unsigned, uint8_t*, const PpcFunc*);\n")
                 f.write("__attribute__((constructor)) static void register_mod_hooks(void) {\n")
                 f.write("    ppc_mod_register(%d, mod_hook_flags, mod_bodies);\n}\n" % n)
-        with _Output(os.path.join(outdir, "imports.c")) as f:
-            f.write('#include "funcs.h"\n\nvoid hle_unimplemented(Cpu* c, const char* lib, const char* name);\n\n')
-            for s in func_slots:
-                lib, name, _ = self.imports[s]
-                f.write('__attribute__((weak)) void %s(Cpu* c) { hle_unimplemented(c, "%s", "%s"); }\n' % (
-                    self.imp_name(s), lib, name))
+        self.write_imports(outdir, func_slots)
         if getattr(self, "game_module", False):
             self.write_game_module(outdir)
         with _Output(os.path.join(outdir, "imports.json")) as f:
             json.dump([{"slot": s, "lib": l, "name": n, "kind": k} for s, (l, n, k) in sorted(self.imports.items())], f, indent=1)
 
+    def write_imports(self, outdir, func_slots):
+        """Emit weak imports, resolving upstream HLEs through the host for modular guests."""
+        with _Output(os.path.join(outdir, "imports.c")) as f:
+            f.write('#include "funcs.h"\n#include <stdint.h>\n\n')
+            f.write('void hle_unimplemented(Cpu* c, const char* lib, const char* name);\n')
+            if getattr(self, "game_module", False):
+                f.write('uintptr_t wwhd_game_module_resolve_hle(const char* lib, const char* name);\n')
+                for s in func_slots:
+                    f.write('static PpcFunc resolved_%s;\n' % self.imp_name(s))
+                f.write('void wwhd_game_imports_bind(void) {\n')
+                for s in func_slots:
+                    lib, name, _ = self.imports[s]
+                    f.write('    resolved_%s = (PpcFunc)wwhd_game_module_resolve_hle(%s, %s);\n' %
+                            (self.imp_name(s), json.dumps(lib), json.dumps(name)))
+                f.write('}\n\n')
+            for s in func_slots:
+                lib, name, _ = self.imports[s]
+                if getattr(self, "game_module", False):
+                    f.write('__attribute__((weak)) void %s(Cpu* c) { if (resolved_%s) resolved_%s(c); else hle_unimplemented(c, %s, %s); }\n' % (
+                        self.imp_name(s), self.imp_name(s), self.imp_name(s), json.dumps(lib), json.dumps(name)))
+                else:
+                    f.write('__attribute__((weak)) void %s(Cpu* c) { hle_unimplemented(c, %s, %s); }\n' % (
+                        self.imp_name(s), json.dumps(lib), json.dumps(name)))
     def write_game_module(self, outdir):
         """Write an explicit module descriptor, initialized only after host binding."""
         with _Output(os.path.join(outdir, "game_module.c")) as f:
             f.write('#include "funcs.h"\n#include "recomp_table.h"\n#include "guest_addr.h"\n')
             f.write('#include "wwhd_game_module_abi.h"\n\n')
+            f.write('extern void wwhd_game_imports_bind(void);\n')
             f.write('static const WWHDGameFunctionEntryV1 functions[] = {\n')
             for e in self.sorted_entries:
                 original = 'f_%08X_orig' % self.sym(e) if e in self.hooks else '0'
@@ -682,6 +701,7 @@ class Recompiler:
             f.write('__attribute__((visibility("default"))) const WWHDGameModuleV1 *wwhd_game_module_v1(const WWHDGameHostV1 *host) {\n')
             f.write('    if (!host || host->size < sizeof(*host) || host->abi_version != WWHD_GAME_MODULE_ABI_VERSION || host->cpu_state_size != sizeof(Cpu)) return 0;\n')
             f.write('    if (!wwhd_game_module_bind(host)) return 0;\n')
+            f.write('    wwhd_game_imports_bind();\n')
             f.write('    address_map.code_steps = (const WWHDGameAddressStepV1*)g_guest_code_steps;\n')
             f.write('    address_map.code_step_count = g_guest_code_step_count;\n')
             f.write('    address_map.data_steps = (const WWHDGameAddressStepV1*)g_guest_data_steps;\n')

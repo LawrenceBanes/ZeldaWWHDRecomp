@@ -370,6 +370,20 @@ class NativeBoundaries(unittest.TestCase):
         self.assertIn("g_guest_build_rpx_sha256", generated)
         self.assertIn("WWHD_GAME_MODULE_ABI_VERSION", generated)
 
+    def test_modular_import_stubs_bind_to_host_hle_and_keep_fallback(self):
+        from recomp import Recompiler
+        compiler = Recompiler.__new__(Recompiler)
+        compiler.game_module = True
+        compiler.imports = {0xC0000000: ("coreinit.rpl", "memcpy", "f")}
+        compiler.imp_name = lambda slot: "imp_coreinit_memcpy"
+        with tempfile.TemporaryDirectory() as temp:
+            compiler.write_imports(temp, [0xC0000000])
+            generated = (Path(temp) / "imports.c").read_text()
+        self.assertIn('wwhd_game_module_resolve_hle("coreinit.rpl", "memcpy")', generated)
+        self.assertIn("void wwhd_game_imports_bind(void)", generated)
+        self.assertIn("if (resolved_imp_coreinit_memcpy) resolved_imp_coreinit_memcpy(c)", generated)
+        self.assertIn('hle_unimplemented(c, "coreinit.rpl", "memcpy")', generated)
+
     def test_host_glue_maps_originals_and_events_by_contract(self):
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as temp:

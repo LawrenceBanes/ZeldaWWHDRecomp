@@ -29,6 +29,8 @@ enum WWHDGameHostOperationV1 {
     WWHD_GAME_OP_MOD_RUN,
     WWHD_GAME_OP_MOD_REGISTER,
     WWHD_GAME_OP_HLE_UNIMPLEMENTED,
+    /* Resolve a registered host HLE once while binding generated weak imports. */
+    WWHD_GAME_OP_HLE_RESOLVE,
 };
 
 enum WWHDGameEventKindV1 {
