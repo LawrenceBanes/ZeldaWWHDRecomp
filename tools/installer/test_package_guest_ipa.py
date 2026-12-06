@@ -1,4 +1,6 @@
 import plistlib
+import hashlib
+import json
 import re
 import struct
 import tempfile
@@ -6,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 import package_guest_ipa
+import external_game_assets
 
 
 MACHO64_ARM64 = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 0, 0, 0, 0)
@@ -43,7 +46,21 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
         (game / "code").mkdir(parents=True)
         (game / "content").mkdir()
         (game / "meta").mkdir()
-        (game / "code" / "cking.rpx").write_bytes(b"private fixture")
+        rpx_bytes = b"private fixture"
+        (game / "code" / "cking.rpx").write_bytes(rpx_bytes)
+        (game / "meta" / "meta.xml").write_text("private fixture")
+        (root / "guest-module-manifest.json").write_text(json.dumps({
+            "rpx_sha256": hashlib.sha256(rpx_bytes).hexdigest()
+        }))
+        index = external_game_assets.build_index(game, hashlib.sha256(rpx_bytes).hexdigest(), "USA")
+        assert external_game_assets.verify_index(game, index)
+        (game / "meta" / "meta.xml").write_text("changed fixture")
+        try:
+            external_game_assets.verify_index(game, index)
+        except ValueError as exc:
+            assert "size mismatch" in str(exc) or "SHA-256 mismatch" in str(exc)
+        else:
+            raise AssertionError("asset index accepted modified external content")
         (game / "meta" / "meta.xml").write_text("private fixture")
         prior = package_guest_ipa.run
         include_libsystem = [True]
@@ -65,6 +82,9 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
         try:
             output = root / "private.ipa"
             package_guest_ipa.package_guest(app, framework, output, game, "llvm-objdump", "llvm-nm")
+            external_output = root / "external.ipa"
+            package_guest_ipa.package_guest(app, framework, external_output, None, "llvm-objdump", "llvm-nm",
+                                            game, "USA")
             include_libsystem[0] = False
             try:
                 package_guest_ipa.package_guest(app, framework, root / "missing-libsystem.ipa", None,
@@ -84,6 +104,14 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
             assert info["CFBundleShortVersionString"] == "1.0"
             assert info["CFBundleVersion"] == "1"
             assert info["CFBundleIdentifier"] == "org.wwhdrecomp.guest"
+        with zipfile.ZipFile(external_output) as archive:
+            assert archive.testzip() is None
+            names = set(archive.namelist())
+            assert "Payload/WindWakerHD.app/WWHDGameAssets.json" in names
+            assert "Payload/WindWakerHD.app/game/code/cking.rpx" not in names
+            index = json.loads(archive.read("Payload/WindWakerHD.app/WWHDGameAssets.json"))
+            assert index["rpx_sha256"] == hashlib.sha256(rpx_bytes).hexdigest()
+            assert index["region"] == "USA"
 
 
 def test_required_libsystem_load_command():

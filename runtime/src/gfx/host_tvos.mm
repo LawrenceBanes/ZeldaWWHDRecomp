@@ -29,6 +29,7 @@
 #include "../interp.h"
 #include "remote_video.h"
 #include "../mods/save_folder.h"
+#include "../mods/mod_hash.h"
 #include "cloud_save.h"
 #include "../mods/mods.h"
 #include "../remote_pad/remote_pad.h"
@@ -38,9 +39,12 @@
 #include <filesystem>
 #include <thread>
 #include <cmath>
+#include <map>
+#include <system_error>
 
 int wwhd_main(int argc, char** argv);  // main.cpp
 void log_msg(const char* fmt, ...);
+namespace gfx { int ask_player_alert(const std::string&, const std::string&, const std::vector<std::string>&); }
 
 #if TARGET_OS_TV
 @interface WWMetalView : UIView
@@ -663,6 +667,136 @@ bool uikit_spatial_start(void (*pull)(int16_t* interleaved, uint32_t frames)) {
     return true;
 }
 
+static bool validate_external_game_tree(NSString* root, NSDictionary* index, std::string& why) {
+    namespace fs = std::filesystem;
+    if (![index isKindOfClass:NSDictionary.class] || [index[@"format_version"] integerValue] != 1) {
+        why = "The asset index is missing or uses an unsupported format.";
+        return false;
+    }
+    NSArray* entries = index[@"files"];
+    if (![entries isKindOfClass:NSArray.class] || !entries.count) {
+        why = "The asset index has no file records.";
+        return false;
+    }
+    NSString* indexed_rpx = index[@"rpx_sha256"];
+    if (![indexed_rpx isKindOfClass:NSString.class] || indexed_rpx.length != 64) {
+        why = "The asset index has no valid game code identity.";
+        return false;
+    }
+    const fs::path base(root.fileSystemRepresentation);
+    std::error_code ec;
+    if (!fs::is_directory(base, ec) || fs::is_symlink(base, ec)) {
+        why = "The game folder is missing or is a symbolic link.";
+        return false;
+    }
+    std::map<std::string, NSDictionary*> expected;
+    uint64_t expected_bytes = 0;
+    for (NSDictionary* item in entries) {
+        if (![item isKindOfClass:NSDictionary.class]) {
+            why = "The asset index contains a non-dictionary file record.";
+            return false;
+        }
+        NSString* relative = item[@"path"];
+        NSString* digest = item[@"sha256"];
+        NSNumber* size = item[@"size"];
+        if (![relative isKindOfClass:NSString.class] || ![digest isKindOfClass:NSString.class] ||
+            ![size isKindOfClass:NSNumber.class] || digest.length != 64) {
+            why = "The asset index contains an invalid file record.";
+            return false;
+        }
+        for (NSUInteger i = 0; i < digest.length; ++i) {
+            unichar ch = [digest characterAtIndex:i];
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) {
+                why = "The asset index contains a malformed SHA-256 digest.";
+                return false;
+            }
+        }
+        std::string rel(relative.UTF8String ?: "");
+        fs::path safe(rel);
+        if (rel.empty() || safe.is_absolute() || safe.has_root_path() || safe.lexically_normal() != safe ||
+            rel.find('\\') != std::string::npos || rel.find(':') != std::string::npos || expected.count(rel)) {
+            why = "The asset index contains an unsafe or duplicate path.";
+            return false;
+        }
+        for (const auto& part : safe) if (part == "." || part == "..") {
+            why = "The asset index contains a path outside the game folder.";
+            return false;
+        }
+        expected.emplace(std::move(rel), item);
+        expected_bytes += size.unsignedLongLongValue;
+    }
+    if ([index[@"file_count"] unsignedIntegerValue] != expected.size() ||
+        [index[@"total_bytes"] unsignedLongLongValue] != expected_bytes) {
+        why = "The asset index totals are inconsistent.";
+        return false;
+    }
+    std::string tree_bytes;
+    for (const auto& [rel, item] : expected) {
+        tree_bytes += rel; tree_bytes.push_back('\0');
+        tree_bytes += std::to_string([item[@"size"] unsignedLongLongValue]); tree_bytes.push_back('\0');
+        tree_bytes += [item[@"sha256"] UTF8String]; tree_bytes.push_back('\n');
+    }
+    NSString* expected_tree_digest = index[@"tree_sha256"];
+    if (![expected_tree_digest isKindOfClass:NSString.class] || expected_tree_digest.length != 64 ||
+        mods::hash::sha256_text(tree_bytes) != std::string(expected_tree_digest.UTF8String ?: "")) {
+        why = "The asset index tree digest is invalid.";
+        return false;
+    }
+    std::map<std::string, fs::path> actual;
+    uint64_t actual_bytes = 0;
+    for (fs::recursive_directory_iterator it(base, fs::directory_options::none, ec), end; it != end; it.increment(ec)) {
+        if (ec) { why = "Cannot enumerate the game folder: " + ec.message(); return false; }
+        const fs::path path = it->path();
+        if (it->is_symlink(ec)) { why = "Game assets may not contain symbolic links."; return false; }
+        if (it->is_regular_file(ec)) {
+            std::string rel = path.lexically_relative(base).generic_string();
+            actual.emplace(rel, path);
+            actual_bytes += it->file_size(ec);
+        } else if (!it->is_directory(ec)) {
+            why = "The game folder contains a non-regular file.";
+            return false;
+        }
+    }
+    if (ec) { why = "Cannot enumerate the game folder: " + ec.message(); return false; }
+    if (actual.size() != expected.size() || actual_bytes != expected_bytes) {
+        why = "The game folder is incomplete or contains files from another version.";
+        return false;
+    }
+    size_t checked = 0;
+    for (const auto& [rel, path] : actual) {
+        auto found = expected.find(rel);
+        if (found == expected.end()) { why = "Unexpected game file: " + rel; return false; }
+        NSDictionary* item = found->second;
+        if (fs::file_size(path, ec) != [item[@"size"] unsignedLongLongValue] || ec) {
+            why = "Game asset size mismatch: " + rel;
+            return false;
+        }
+        try {
+            if (mods::hash::sha256_file(path) != std::string([item[@"sha256"] UTF8String] ?: "")) {
+                why = "Game asset SHA-256 mismatch: " + rel;
+                return false;
+            }
+        } catch (const std::exception& error) {
+            why = "Cannot verify game asset " + rel + ": " + error.what();
+            return false;
+        }
+        if ((++checked % 128) == 0)
+            log_msg("[ios-guest:ASSETS_PROGRESS] verified %zu of %zu files", checked, expected.size());
+    }
+    NSString* rpx = [root stringByAppendingPathComponent:@"code/cking.rpx"];
+    try {
+        if (mods::hash::sha256_file(fs::path(rpx.fileSystemRepresentation)) !=
+            std::string(indexed_rpx.UTF8String ?: "")) {
+            why = "The game code does not match the guest module's indexed version.";
+            return false;
+        }
+    } catch (const std::exception& error) {
+        why = "Cannot verify code/cking.rpx: " + std::string(error.what());
+        return false;
+    }
+    return true;
+}
+
 static void* run_game(void*) {
     log_msg("[ios-guest:HOST_LAUNCH] UIKit game thread started");
     NSString* data = gfx::host_tvos_data_dir();
@@ -699,12 +833,55 @@ static void* run_game(void*) {
     NSString* external_game = [documents stringByAppendingPathComponent:@"game"];
     NSString* bundled_game = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"game"];
     NSFileManager* fm = [NSFileManager defaultManager];
+    BOOL external_exists = [fm fileExistsAtPath:external_game];
     BOOL external_ready = [fm fileExistsAtPath:[external_game stringByAppendingPathComponent:@"code/cking.rpx"]] &&
                           [fm fileExistsAtPath:[external_game stringByAppendingPathComponent:@"content"]] &&
-                          [fm fileExistsAtPath:[external_game stringByAppendingPathComponent:@"meta"]];
-    NSString* game_path = external_ready ? external_game : bundled_game;
-    if (!external_ready && [fm fileExistsAtPath:external_game])
-        log_msg("[ios-guest:E_GAME_ASSETS] Files/Documents/game needs code/cking.rpx, content/, and meta/");
+                          [fm fileExistsAtPath:[external_game stringByAppendingPathComponent:@"meta/meta.xml"]];
+    BOOL bundled_ready = [fm fileExistsAtPath:[bundled_game stringByAppendingPathComponent:@"code/cking.rpx"]] &&
+                         [fm fileExistsAtPath:[bundled_game stringByAppendingPathComponent:@"content"]] &&
+                         [fm fileExistsAtPath:[bundled_game stringByAppendingPathComponent:@"meta/meta.xml"]];
+    NSString* game_path = external_exists ? external_game : bundled_game;
+    if (external_exists && !external_ready) {
+        NSString* message = @"The external game folder is incomplete. In Files, copy the supplied game folder to Wind Waker HD/Documents/game. It must contain code, content, and meta.";
+        log_msg("[ios-guest:E_GAME_ASSETS] %s", message.UTF8String);
+        gfx::ask_player_alert("Wind Waker HD game data", message.UTF8String, {"OK"});
+        return nullptr;
+    }
+    if (!external_exists && !bundled_ready) {
+        NSString* message = @"Game data is missing. In Files, copy the supplied game folder to Wind Waker HD/Documents/game, then reopen the app.";
+        log_msg("[ios-guest:E_GAME_ASSETS] %s", message.UTF8String);
+        gfx::ask_player_alert("Wind Waker HD game data", message.UTF8String, {"OK"});
+        return nullptr;
+    }
+    NSString* asset_index_path = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"WWHDGameAssets.json"];
+    if (external_exists) {
+        NSError* json_error = nil;
+        NSData* bytes = [NSData dataWithContentsOfFile:asset_index_path];
+        NSDictionary* index = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:&json_error] : nil;
+        if (!index) {
+            NSString* message = @"This app build has no readable game-data index. Install the matching private IPA again.";
+            log_msg("[ios-guest:E_ASSET_INDEX] path=%s error=%s", asset_index_path.UTF8String,
+                    json_error.localizedDescription.UTF8String ?: "index file missing");
+            gfx::ask_player_alert("Wind Waker HD game data", message.UTF8String, {"OK"});
+            return nullptr;
+        }
+        log_msg("[ios-guest:ASSETS_VALIDATE_BEGIN] region=%s files=%lu bytes=%llu path=%s",
+                [index[@"region"] UTF8String] ?: "unknown", (unsigned long)[index[@"file_count"] unsignedIntegerValue],
+                [index[@"total_bytes"] unsignedLongLongValue], external_game.fileSystemRepresentation);
+        std::string why;
+        if (!validate_external_game_tree(external_game, index, why)) {
+            log_msg("[ios-guest:E_ASSET_VALIDATION] %s", why.c_str());
+            NSString* message = [NSString stringWithFormat:@"Game data validation failed: %@\nReplace Files/Documents/game with the matching USA assets, then reopen the app.",
+                                 [NSString stringWithUTF8String:why.c_str()]];
+            gfx::ask_player_alert("Wind Waker HD game data", message.UTF8String, {"OK"});
+            return nullptr;
+        }
+        log_msg("[ios-guest:ASSETS_VALID] region=%s tree=%s files=%lu bytes=%llu",
+                [index[@"region"] UTF8String] ?: "unknown", [index[@"tree_sha256"] UTF8String] ?: "(missing)",
+                (unsigned long)[index[@"file_count"] unsignedIntegerValue], [index[@"total_bytes"] unsignedLongLongValue]);
+    } else {
+        log_msg("[ios-guest:ASSETS_BUNDLED_COMPAT] using legacy bundled game tree");
+    }
     log_msg("[ios-guest:RESOURCE_ROOT] game input root: %s", game_path.fileSystemRepresentation);
     const std::string game = game_path.fileSystemRepresentation;
     std::vector<std::string> args = {g_argc ? g_argv[0] : "WindWakerHD", "--game", game, "--save", save.fileSystemRepresentation};

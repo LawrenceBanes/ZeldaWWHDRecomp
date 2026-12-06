@@ -71,9 +71,13 @@ before reuse. New pushes cancel older runs in the same branch group so the curre
 The module-host workflow exposes configuration, object compilation and final app linkage as separate steps;
 the latter two print the Ninja commands so C++ and linker failures are distinguishable.
 
-The iOS host selects a complete `Documents/game` tree when present, otherwise the bundled `game/` tree. Files
-sharing is enabled so the operator can copy the extracted `code/`, `content/` and `meta/` folders into the app's
-Documents directory. Startup milestones go to `Documents/WWHD-startup.log`.
+The iOS host selects `Documents/game` when present, otherwise the bundled `game/` tree. Files sharing and
+opening-in-place are enabled. The private packager can keep the full non-executable game tree outside the IPA
+and embed only a private asset index containing file sizes, SHA-256 digests, the RPX identity, and a canonical
+tree digest. Before the guest runtime starts, the iOS host checks every indexed file and the RPX identity,
+rejects symlinks, and shows an actionable Files message on missing or invalid data. A legacy bundled `game/`
+tree remains supported and is still subject to the runtime's strict RPX identity check. Startup milestones go
+to `Documents/WWHD-startup.log`.
 
 For a private build, download the game-free `WindWakerHD.app` from the Apple workflow artifact, build the
 framework locally with `tools/guest/build_local_game_module.py`, then run:
@@ -86,7 +90,12 @@ python3 tools/installer/package_guest_ipa.py \
   --output /private/path/WindWakerHD-experimental.ipa
 ```
 
-`--game-root` is optional when the extracted game is copied later to the app's Files/Documents/game folder.
+For a private package with external assets, pass `--external-game-root /private/path/game` instead of
+`--game-root`. The tool verifies that `code/cking.rpx` matches the local guest module manifest, indexes every
+file, embeds only `WWHDGameAssets.json`, and leaves all game content outside the IPA. Copy the separate `game/`
+directory into the app's `Documents/game` folder once. `--game-root` retains the legacy option to bundle the
+tree directly. The external integrity scan reads files in bounded chunks and does not load the game tree into
+memory.
 The packager checks the host and guest ARM64 Mach-O slices, iOS minimum versions, framework install name,
 host Frameworks rpath and guest undefined-symbol list, then creates and hashes an unsigned IPA. SideStore or
 AltStore must sign it with the operator's personal free-account workflow. No signing, installation or launch
