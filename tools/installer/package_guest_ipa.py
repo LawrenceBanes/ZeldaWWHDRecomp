@@ -36,6 +36,11 @@ def has_required_libsystem_dependency(load_commands: str) -> bool:
     return False
 
 
+def has_files_document_sharing(info: dict) -> bool:
+    return all(type(info.get(key)) is bool and info[key] is True for key in
+               ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"))
+
+
 def package_guest(app: Path, framework: Path, output: Path, game_root: Path | None, objdump: str, nm: str,
                   external_game_root: Path | None = None, external_region: str = "USA"):
     app = app.resolve(); framework = framework.resolve()
@@ -45,6 +50,8 @@ def package_guest(app: Path, framework: Path, output: Path, game_root: Path | No
     app_info = plistlib.loads(info_path.read_bytes())
     if not app.is_dir() or app.suffix != ".app" or app_info.get("CFBundlePackageType") != "APPL":
         raise ValueError("--app must be an iPhoneOS application bundle")
+    if not has_files_document_sharing(app_info):
+        raise ValueError("app Info.plist must enable UIFileSharingEnabled and LSSupportsOpeningDocumentsInPlace as Booleans")
     host = app / app_info.get("CFBundleExecutable", "")
     if not host.is_file() or not package_ipa.arm64_macho(host):
         raise ValueError("host executable is missing or has no ARM64 Mach-O slice")

@@ -411,6 +411,8 @@ static void start_log_file(bool error = false) {
 #endif
     if (!(e && *e) && !tracing_overlay && !enabledBySetting) return;
     std::string path = chosen ? e : "captures/wwhd.log";
+    const char* seeded = getenv("WWHD_STARTUP_LOG_PRESEEDED");
+    const bool appendSeededStartupLog = chosen && seeded && !strcmp(seeded, "1");
     std::error_code ec;
     if (!chosen) {
         std::filesystem::create_directories("captures", ec);
@@ -418,9 +420,9 @@ static void start_log_file(bool error = false) {
         std::filesystem::rename(path, "captures/wwhd-previous.log", ec);
     }
 #ifdef _WIN32
-    g_log_fd = _open(path.c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
+    g_log_fd = _open(path.c_str(), _O_WRONLY | _O_CREAT | (appendSeededStartupLog ? _O_APPEND : _O_TRUNC) | _O_BINARY, _S_IREAD | _S_IWRITE);
 #else
-    g_log_fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    g_log_fd = open(path.c_str(), O_WRONLY | O_CREAT | (appendSeededStartupLog ? O_APPEND : O_TRUNC) | O_CLOEXEC, 0644);
 #endif
     if (g_log_fd < 0) { LOG("[log] cannot write %s", path.c_str()); return; }
     log_ring_write(g_log_fd, log_file_line);  // the lines logged before (only the boot so far)

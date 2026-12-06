@@ -11,6 +11,10 @@
 #import <GameController/GameController.h>
 
 #include <csignal>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
 #include <mach/mach.h>
 #include <os/proc.h>
 #include <pthread.h>
@@ -35,6 +39,7 @@
 #include "../remote_pad/remote_pad.h"
 #include "../audio_out.h"
 #include "../platform/host.h"
+#include "../build_info.h"
 #include "../interp.h"
 #include <filesystem>
 #include <thread>
@@ -153,6 +158,75 @@ static bool g_finger_overlay = false;
 static WWMetalView* g_view = nil;
 static int g_argc = 0;
 static char** g_argv = nullptr;
+static NSString* g_startup_message = nil;
+
+// Files.app only exposes this app's container after Documents exists. Create it from UIKit's launch callback,
+// before the guest thread, external asset checks, or any potentially long initialization work.
+static bool prepare_documents_and_startup_log() {
+    NSFileManager* fm = [NSFileManager defaultManager];
+    NSString* documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!documents.length) {
+        g_startup_message = @"Wind Waker HD could not locate its Documents folder. Close and reopen the app.";
+        return false;
+    }
+    NSError* error = nil;
+    if (![fm createDirectoryAtPath:documents withIntermediateDirectories:YES attributes:nil error:&error]) {
+        g_startup_message = [NSString stringWithFormat:@"Wind Waker HD could not create its Documents folder: %@", error.localizedDescription ?: @"unknown error"];
+        return false;
+    }
+
+    NSString* log = [documents stringByAppendingPathComponent:@"WWHD-startup.log"];
+    setenv("WWHD_LOG_FILE", log.fileSystemRepresentation, 1);
+    const char* variant = *build::variant() ? " " : "";
+    char line[512];
+    const int length = snprintf(line, sizeof line, "[boot] Wind Waker HD %s (%s)%s%s\n",
+                                build::version(), build::commit(), variant, build::variant());
+    int fd = open(log.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        NSLog(@"[startup] cannot create %@: %s", log, strerror(errno));
+        g_startup_message = [NSString stringWithFormat:@"Wind Waker HD could not create its startup log in Documents: %@", [NSString stringWithUTF8String:strerror(errno)]];
+        return false;
+    }
+    size_t written = 0;
+    while (written < (size_t)length) {
+        const ssize_t n = write(fd, line + written, (size_t)length - written);
+        if (n <= 0) break;
+        written += (size_t)n;
+    }
+    const bool flushed = written == (size_t)length && fsync(fd) == 0;
+    close(fd);
+    if (!flushed) {
+        NSLog(@"[startup] could not flush the build identifier to %@: %s", log, strerror(errno));
+        g_startup_message = [NSString stringWithFormat:@"Wind Waker HD could not flush its startup log in Documents: %@", [NSString stringWithUTF8String:strerror(errno)]];
+        return false;
+    }
+    setenv("WWHD_STARTUP_LOG_PRESEEDED", "1", 1);
+    return true;
+}
+
+// Keep an actionable message on screen when startup cannot continue. The UIKit run loop and app remain alive,
+// so the player can repair Documents/game in Files and reopen the app.
+static void show_startup_message(const std::string& text) {
+    NSString* message = [NSString stringWithUTF8String:text.c_str()] ?: @"Game data is unavailable.";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_view) return;
+        for (UIView* view in g_view.subviews) [view removeFromSuperview];
+        g_view.backgroundColor = UIColor.blackColor;
+        UILabel* label = [UILabel new];
+        label.text = message;
+        label.textColor = UIColor.whiteColor;
+        label.textAlignment = NSTextAlignmentCenter;
+        label.numberOfLines = 0;
+        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        label.accessibilityIdentifier = @"WWHDStartupMessage";
+        label.frame = CGRectInset(g_view.bounds, 28.0, 28.0);
+        label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        label.layer.cornerRadius = 12.0;
+        label.layer.masksToBounds = YES;
+        label.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
+        [g_view addSubview:label];
+    });
+}
 
 // Where things are: the game files inside the app (game/, packaged with it), everything the game writes in its data
 // folder (host_tvos_data_dir): settings and caches (the user folder), saves, and the log (relative to the working
@@ -844,13 +918,13 @@ static void* run_game(void*) {
     if (external_exists && !external_ready) {
         NSString* message = @"The external game folder is incomplete. In Files, copy the supplied game folder to Wind Waker HD/Documents/game. It must contain code, content, and meta.";
         log_msg("[ios-guest:E_GAME_ASSETS] %s", message.UTF8String);
-        gfx::ask_player_alert("Wind Waker HD game data", message.UTF8String, {"OK"});
+        show_startup_message(message.UTF8String);
         return nullptr;
     }
     if (!external_exists && !bundled_ready) {
         NSString* message = @"Game data is missing. In Files, copy the supplied game folder to Wind Waker HD/Documents/game, then reopen the app.";
         log_msg("[ios-guest:E_GAME_ASSETS] %s", message.UTF8String);
-        gfx::ask_player_alert("Wind Waker HD game data", message.UTF8String, {"OK"});
+        show_startup_message(message.UTF8String);
         return nullptr;
     }
     NSString* asset_index_path = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"WWHDGameAssets.json"];
@@ -862,7 +936,7 @@ static void* run_game(void*) {
             NSString* message = @"This app build has no readable game-data index. Install the matching private IPA again.";
             log_msg("[ios-guest:E_ASSET_INDEX] path=%s error=%s", asset_index_path.UTF8String,
                     json_error.localizedDescription.UTF8String ?: "index file missing");
-            gfx::ask_player_alert("Wind Waker HD game data", message.UTF8String, {"OK"});
+            show_startup_message(message.UTF8String);
             return nullptr;
         }
         log_msg("[ios-guest:ASSETS_VALIDATE_BEGIN] region=%s files=%lu bytes=%llu path=%s",
@@ -873,7 +947,7 @@ static void* run_game(void*) {
             log_msg("[ios-guest:E_ASSET_VALIDATION] %s", why.c_str());
             NSString* message = [NSString stringWithFormat:@"Game data validation failed: %@\nReplace Files/Documents/game with the matching USA assets, then reopen the app.",
                                  [NSString stringWithUTF8String:why.c_str()]];
-            gfx::ask_player_alert("Wind Waker HD game data", message.UTF8String, {"OK"});
+            show_startup_message(message.UTF8String);
             return nullptr;
         }
         log_msg("[ios-guest:ASSETS_VALID] region=%s tree=%s files=%lu bytes=%llu",
@@ -923,6 +997,10 @@ static void* run_game(void*) {
     static bool started = false;
     if (started) return;
     started = true;
+    if (g_startup_message) {
+        show_startup_message(g_startup_message.UTF8String ?: "Wind Waker HD could not prepare its Documents folder.");
+        return;
+    }
     // the game's start-up and its guest thread want deep stacks, as the Mac's main thread has (8 MB)
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -943,6 +1021,7 @@ static void* run_game(void*) {
     return c;
 }
 - (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options {
+    prepare_documents_and_startup_log();
     application.idleTimerDisabled = YES;  // a game: no screen saver while it is played with a controller
     return YES;
 }

@@ -35,6 +35,8 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
             "CFBundleExecutable": "WindWakerHD", "CFBundleIdentifier": "org.example.wwhd",
             "CFBundlePackageType": "APPL", "CFBundleSupportedPlatforms": ["iPhoneOS"],
             "MinimumOSVersion": "17.0",
+            "UIFileSharingEnabled": True,
+            "LSSupportsOpeningDocumentsInPlace": True,
         }))
         framework = root / "Guest.framework"
         bundle(framework, "Guest", "FMWK", "iPhoneOS")
@@ -99,6 +101,9 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
             assert archive.testzip() is None
             assert "Payload/WindWakerHD.app/Frameworks/Guest.framework/Guest" in archive.namelist()
             assert "Payload/WindWakerHD.app/game/code/cking.rpx" in archive.namelist()
+            app_info = plistlib.loads(archive.read("Payload/WindWakerHD.app/Info.plist"))
+            assert type(app_info["UIFileSharingEnabled"]) is bool and app_info["UIFileSharingEnabled"] is True
+            assert type(app_info["LSSupportsOpeningDocumentsInPlace"]) is bool and app_info["LSSupportsOpeningDocumentsInPlace"] is True
             info = plistlib.loads(archive.read("Payload/WindWakerHD.app/Frameworks/Guest.framework/Info.plist"))
             assert info["CFBundleInfoDictionaryVersion"] == "6.0"
             assert info["CFBundleShortVersionString"] == "1.0"
@@ -123,7 +128,17 @@ def test_required_libsystem_load_command():
     assert not package_guest_ipa.has_required_libsystem_dependency(missing)
 
 
+def test_files_document_sharing_requires_boolean_true():
+    assert package_guest_ipa.has_files_document_sharing({
+        "UIFileSharingEnabled": True, "LSSupportsOpeningDocumentsInPlace": True})
+    assert not package_guest_ipa.has_files_document_sharing({
+        "UIFileSharingEnabled": 1, "LSSupportsOpeningDocumentsInPlace": True})
+    assert not package_guest_ipa.has_files_document_sharing({
+        "UIFileSharingEnabled": True, "LSSupportsOpeningDocumentsInPlace": False})
+
+
 if __name__ == "__main__":
     test_private_unsigned_framework_ipa_and_local_game_tree()
     test_required_libsystem_load_command()
+    test_files_document_sharing_requires_boolean_true()
     print("private Guest.framework IPA packaging fixture passed")
