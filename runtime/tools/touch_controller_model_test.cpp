@@ -49,6 +49,14 @@ int main() {
     s=t.state(g,.15f,1.0f);
     assert(!s.buttons && s.lx==0 && s.ly==0); // end/cancel recenters immediately
 
+    assert(t.begin(7,a,g,false));
+    t.move(7,b,g,phone);
+    s=t.state(g,.15f,1.0f);
+    assert(!(s.buttons & button_bit(A)) && (s.buttons & button_bit(B))); // slide switches controls
+    t.move(7,{g.safe.x+g.safe.width*.5f,g.safe.y+g.safe.height*.5f},g,phone);
+    assert(t.state(g,.15f,1.0f).buttons==0); // leaving controls releases the held button
+    t.end(7);
+
     assert(t.begin(4,ls,g,false));
     t.move(4,{ls.x+g.radius[LeftStick]*.1f,ls.y},g,phone);
     assert(t.state(g,.15f,1.0f).lx==0); // dead zone

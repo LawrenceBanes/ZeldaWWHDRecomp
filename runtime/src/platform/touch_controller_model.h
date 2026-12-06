@@ -165,6 +165,11 @@ public:
             l.center[n] = {(p.x + f.offset.x - g.safe.x) / g.safe.width,
                            (p.y + f.offset.y - g.safe.y) / g.safe.height};
             l.sanitize();
+        } else if (f.control != LeftStick && f.control != RightStick) {
+            // Digital touches follow the control under the moving finger. Leaving every control
+            // releases the previous button immediately; returning to one can press it again.
+            const int hit = hit_control(p, g);
+            f.control = hit < 0 ? Count : Control(hit);
         }
     }
     void end(uint64_t id) { fingers_.erase(id); }
