@@ -16,6 +16,8 @@ int main() {
 
     Layout phone = Layout::defaults(false), tablet = Layout::defaults(true);
     assert(phone.encode() != tablet.encode());
+    assert(phone.center[A].x > phone.center[B].x && phone.center[B].y > phone.center[A].y);
+    assert(phone.center[X].y < phone.center[A].y && phone.center[Y].x < phone.center[A].x);
     Layout restored;
     assert(Layout::decode(phone.encode(), restored));
     for (unsigned i = 0; i < Count; ++i) {
