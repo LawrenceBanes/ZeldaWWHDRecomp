@@ -65,7 +65,19 @@ int wwhd_game_module_bind(const WWHDGameHostV1 *host) {
         host->guest_memory != PPC_MEM_BASE || host->guest_memory_size < 0x100000000ull ||
         !host->runtime || !host->event)
         return 0;
-    g_game_host = *host;
+    /* Spell out the copy so older Apple Clang versions don't lower this assignment to a
+       memcpy import in the guest compatibility object. */
+    g_game_host.size = host->size;
+    g_game_host.abi_version = host->abi_version;
+    g_game_host.cpu_state_size = host->cpu_state_size;
+    g_game_host.reserved = host->reserved;
+    g_game_host.context = host->context;
+    g_game_host.guest_memory = host->guest_memory;
+    g_game_host.guest_memory_size = host->guest_memory_size;
+    g_game_host.host_call = host->host_call;
+    g_game_host.log = host->log;
+    g_game_host.runtime = host->runtime;
+    g_game_host.event = host->event;
     g_game_host_bound = 1;
     publish_mod_table(); /* A dylib constructor may have registered the table before explicit init. */
     return 1;
