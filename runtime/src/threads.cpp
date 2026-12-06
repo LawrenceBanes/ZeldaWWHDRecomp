@@ -769,17 +769,51 @@ static void* thread_main(void* p) {
     host::boost_thread_priority();
     LOG("[thread] start \"%s\" core %d prio %d affinity %X", name.c_str(), ht->core, (int)ld32(ht->guest + osthread::kBasePrio),
         ld32(ht->guest + osthread::kAffinity));
+#ifdef WWHD_GAME_MODULE_HOST
+    const uint32_t stack_base = ld32(ht->guest + osthread::kStackBase);
+    const uint32_t stack_end = ld32(ht->guest + osthread::kStackEnd);
+    const uint32_t sp = ht->cpu.r[1];
+    LOG("[ios-guest:THREAD_HOST_ENTRY] host=%p osthread=%08X cpu=%p entry=%08X argc=%u argv=%08X core=%u cpuBytes=%zu",
+        (void*)ht, ht->guest, (void*)&ht->cpu, ht->entry, ht->argc, ht->argv, ht->core, sizeof(Cpu));
+    LOG("[ios-guest:THREAD_INITIAL_CONTEXT] pc=%08X lr=%08X ctr=%08X r1=%08X r2=%08X r3=%08X r4=%08X r13=%08X cpuThread=%p cpuCore=%u guestStack=[%08X,%08X) spInRange=%d spAligned16=%d sda=%08X sda2=%08X",
+        ht->cpu.pc, ht->cpu.lr, ht->cpu.ctr, sp, ht->cpu.r[2], ht->cpu.r[3], ht->cpu.r[4], ht->cpu.r[13],
+        ht->cpu.thread, ht->cpu.core, stack_end, stack_base, sp >= stack_end && sp < stack_base, !(sp & 15),
+        ht->cpu.r[13], ht->cpu.r[2]);
+#endif
     uint32_t rv = 0;
     // A thread resumed while another owner holds an authenticated freeze must
     // not execute its first guest instruction before passing the same gate.
     ht->wst.store(kParked);
+#ifdef WWHD_GAME_MODULE_HOST
+    LOG("[ios-guest:THREAD_GATE_WAIT] osthread=%08X state=%u pc=%08X sp=%08X", ht->guest,
+        (unsigned)ht->wst.load(), ht->cpu.pc, ht->cpu.r[1]);
+#endif
     park_gate(ht);
+#ifdef WWHD_GAME_MODULE_HOST
+    LOG("[ios-guest:THREAD_GATE_READY] osthread=%08X state=%u core=%u", ht->guest,
+        (unsigned)ht->wst.load(), ht->core);
+#endif
     core_acquire(ht);
+#ifdef WWHD_GAME_MODULE_HOST
+    LOG("[ios-guest:THREAD_CORE_READY] osthread=%08X core=%u holdsCore=%d entry=%08X sp=%08X",
+        ht->guest, ht->core, ht->holds_core, ht->entry, ht->cpu.r[1]);
+    LOG("[ios-guest:GUEST_CALL_BEGIN] entry=%08X argc=%u argv=%08X stack=[%08X,%08X) initialSp=%08X cpuBytes=%zu",
+        ht->entry, ht->argc, ht->argv, ld32(ht->guest + osthread::kStackEnd),
+        ld32(ht->guest + osthread::kStackBase), ht->cpu.r[1], sizeof(Cpu));
+#endif
     try {
         rv = guest_call(&ht->cpu, ht->entry, {ht->argc, ht->argv});
     } catch (const GuestExit& e) {
         rv = e.value;
+#ifdef WWHD_GAME_MODULE_HOST
+        LOG("[ios-guest:GUEST_CALL_EXIT] value=%08X pc=%08X lr=%08X ctr=%08X r1=%08X r3=%08X",
+            rv, ht->cpu.pc, ht->cpu.lr, ht->cpu.ctr, ht->cpu.r[1], ht->cpu.r[3]);
+#endif
     }
+#ifdef WWHD_GAME_MODULE_HOST
+    LOG("[ios-guest:GUEST_CALL_RETURN] value=%08X pc=%08X lr=%08X ctr=%08X r1=%08X r3=%08X",
+        rv, ht->cpu.pc, ht->cpu.lr, ht->cpu.ctr, ht->cpu.r[1], ht->cpu.r[3]);
+#endif
     core_release(ht);
     {
         std::lock_guard<std::mutex> lk(ht->m);
@@ -790,6 +824,10 @@ static void* thread_main(void* p) {
         ht->exited.store(true, std::memory_order_release);
     }
     ht->cv.notify_all();
+#ifdef WWHD_GAME_MODULE_HOST
+    LOG("[ios-guest:GUEST_THREAD_EXIT] osthread=%08X value=%08X state=%u", ht->guest, rv,
+        (unsigned)ld8(ht->guest + osthread::kState));
+#endif
     TRACE("[thread] %s exited with %08X", name.c_str(), rv);
     return nullptr;
 }

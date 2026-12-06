@@ -344,6 +344,16 @@ extern "C" void ppc_dispatch(Cpu* c) {
         guestmods::invoke_module_entry(c, f);
         return;
     }
+#ifdef WWHD_GAME_MODULE_HOST
+    if (c->pc == g_recomp_entry_point) {
+        static std::atomic_flag first_entry = ATOMIC_FLAG_INIT;
+        if (!first_entry.test_and_set(std::memory_order_relaxed)) {
+            LOG("[ios-guest:FIRST_GUEST_FUNCTION] invoking entry=%08X fn=%p cpu=%p cpuBytes=%zu pc=%08X lr=%08X ctr=%08X r1=%08X r2=%08X r3=%08X r4=%08X r13=%08X thread=%p core=%u guestMemory=%p",
+                c->pc, (void*)f, (void*)c, sizeof(*c), c->pc, c->lr, c->ctr, c->r[1], c->r[2],
+                c->r[3], c->r[4], c->r[13], c->thread, c->core, PPC_MEM_BASE);
+        }
+    }
+#endif
     MUSTTAIL return f(c);
 }
 
