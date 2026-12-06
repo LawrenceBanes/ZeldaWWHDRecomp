@@ -174,7 +174,9 @@ using namespace touch_controller;
     [d setBool:_settings.shown forKey:@"touchShown"];
     [d setBool:_settings.auto_hide forKey:@"touchAutoHide"];
     [d setBool:_settings.force_show forKey:@"touchForceShow"];
-    [d setObject:@(_settings.layout.encode().c_str()) forKey:(_tablet ? @"touchLayoutTablet" : @"touchLayoutPhone")];
+    const std::string encodedLayout = _settings.layout.encode();
+    [d setObject:[NSString stringWithUTF8String:encodedLayout.c_str()]
+          forKey:(_tablet ? @"touchLayoutTablet" : @"touchLayoutPhone")];
     [d synchronize];
 }
 - (void)restoreDefaults {
