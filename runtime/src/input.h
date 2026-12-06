@@ -35,6 +35,10 @@ void mouse_binding_wheel(float delta, bool eligible);
 void release_mouse_bindings();
 void set_touch(bool down, float x, float y);  // mouse on the GamePad window
 void set_touch_virtual(uint32_t bits);         // the on-screen Jump / Moon jump buttons (kVirt* bits held)
+// Native UIKit pad state is a second source merged with physical GameController state.
+void set_touch_controller(const PadState& pad, bool left_stick_active, bool right_stick_active);
+bool physical_controller_connected();
+void set_physical_controller_listener(void (*listener)(bool connected));
 
 // Which Wii U controller the keyboard and host controllers act as. In Pro Controller mode the
 // GamePad stays connected (its screen and touch still work) but its buttons and sticks are idle.

@@ -96,6 +96,10 @@ static void apply_background_controllers() {  // main thread
     applied = on;
 }
 static PadState g_pad;  // controller part, refreshed on the main thread
+static PadState g_touch_pad;
+static bool g_touch_left_stick, g_touch_right_stick;
+static std::atomic<bool> g_physical_controller_connected{false};
+static std::atomic<void (*)(bool)> g_physical_controller_listener{nullptr};
 static bool g_touch;
 static float g_tx, g_ty;
 
@@ -106,6 +110,19 @@ void set_touch(bool down, float x, float y) {
     g_ty = y;
 }
 void set_touch_virtual(uint32_t) {}  // no on-screen controls on this host
+void set_touch_controller(const PadState& pad, bool left_stick_active, bool right_stick_active) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_touch_pad = pad;
+    g_touch_left_stick = left_stick_active;
+    g_touch_right_stick = right_stick_active;
+}
+bool physical_controller_connected() { return g_physical_controller_connected.load(std::memory_order_relaxed); }
+void set_physical_controller_listener(void (*listener)(bool)) { g_physical_controller_listener.store(listener); }
+static void publish_physical_controller_state() {
+    const bool connected = GCController.controllers.count != 0;
+    const bool was = g_physical_controller_connected.exchange(connected, std::memory_order_relaxed);
+    if (was != connected) if (auto listener = g_physical_controller_listener.load()) listener(connected);
+}
 
 // Controller details and per-controller bindings (input_map profiles): GameController has no SDL GUID,
 // so a pad is known by its name (input_map falls back to the name)
@@ -991,6 +1008,7 @@ void init() {
     // the Automatic face preset follows the pad that was plugged in first (issue #78 follow-up)
     g_connect_order = [NSMutableArray array];
     for (GCController* c in [GCController controllers]) { [g_connect_order addObject:c]; haptic_start(c); log_controller(c); claim_buttons(c); }
+    publish_physical_controller_state();
     NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
     [nc addObserverForName:GCControllerDidConnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification* n) {
         GCController* c = n.object;
@@ -999,11 +1017,13 @@ void init() {
         haptic_start(c);
         claim_buttons(c);
         note_dominant_labels();
+        publish_physical_controller_state();
     }];
     [nc addObserverForName:GCControllerDidDisconnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification* n) {
         haptic_stop(n.object);
         [g_connect_order removeObject:n.object];
         note_dominant_labels();
+        publish_physical_controller_state();
     }];
     note_dominant_labels();
     std::atexit(shutdown_rumble);
@@ -1400,6 +1420,9 @@ PadState read() {
                 for (int c : p.codes) if (c < 256) g_script_keys[c] = true;
     }
     PadState k = keyboard_state(!no_host), s = g_pad;
+    s.buttons |= g_touch_pad.buttons;
+    if (g_touch_left_stick) { s.lx = g_touch_pad.lx; s.ly = g_touch_pad.ly; }
+    if (g_touch_right_stick) { s.rx = g_touch_pad.rx; s.ry = g_touch_pad.ry; }
     if (no_host) s = PadState{};
     for (auto& p : script)
         if (frame >= p.from && frame <= p.to) s.buttons |= p.bits;

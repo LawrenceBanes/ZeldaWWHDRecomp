@@ -30,6 +30,7 @@
 #include "../platform/keycodes.h"
 #include "display_modes.h"
 #include "renderer.h"
+#include "touch_controls.h"
 #include "../interp.h"
 #include "remote_video.h"
 #include "../mods/save_folder.h"
@@ -72,7 +73,8 @@ namespace gfx { int ask_player_alert(const std::string&, const std::string&, con
 #endif
 }
 #if !TARGET_OS_TV
-// The touch screen (iPhone, iPad): one finger at a time. While Settings or the text prompt is up it is the
+// The GamePad screen has a single touch pointer; the native controller overlay separately tracks every touch identity.
+// While Settings or the text prompt is up it is the
 // overlay's pointer; otherwise a finger on the GamePad picture (in One screen mode, the whole picture) touches
 // the GamePad's screen, and a drag that leaves the picture keeps touching its edge.
 static UITouch* g_finger = nil;
@@ -141,6 +143,15 @@ static bool g_finger_overlay = false;
 }
 #endif
 @end
+
+#if !TARGET_OS_TV
+static void reset_game_touch() {
+    if (g_finger_overlay) overlay::mouse_button(0, false, true);
+    g_finger = nil;
+    g_finger_overlay = false;
+    input::set_touch(false, 0, 0);
+}
+#endif
 
 // A GCEventViewController with controller interaction off: a controller's buttons go to the game alone, not
 // also to UIKit as remote presses (B / Circle would be Back, which leaves the app on an Apple TV; the Menu
@@ -974,8 +985,17 @@ static void* run_game(void*) {
 // suspended in the background, the game can't keep its save folder's lock fresh: it gives it back meanwhile
 // (mods/save_folder.h pause_lock)
 - (void)sceneDidEnterBackground:(UIScene*)scene {
+#if !TARGET_OS_TV
+    reset_game_touch();
+#endif
     save_folder::pause_lock();
     cloud_save::flush();
+}
+- (void)sceneWillResignActive:(UIScene*)scene {
+    (void)scene;
+#if !TARGET_OS_TV
+    reset_game_touch();
+#endif
 }
 - (void)sceneWillEnterForeground:(UIScene*)scene {
     save_folder::resume_lock();
@@ -990,6 +1010,15 @@ static void* run_game(void*) {
     self.window.rootViewController = vc;
     [self.window makeKeyAndVisible];
     g_view = (WWMetalView*)vc.view;
+#if !TARGET_OS_TV
+    g_view.multipleTouchEnabled = YES;
+    WWTouchControlsView* controls = [[WWTouchControlsView alloc] initWithFrame:g_view.bounds];
+    controls.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [g_view addSubview:controls];
+    touch_controls::set_view(controls);
+    input::set_physical_controller_listener(touch_controls::controller_connection_changed);
+    [controls setPhysicalControllerConnected:input::physical_controller_connected()];
+#endif
     [g_view layoutIfNeeded];
 #if !TARGET_OS_TV
     [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer*) { [g_view followTextInput]; }];
