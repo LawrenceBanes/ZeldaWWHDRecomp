@@ -76,6 +76,32 @@ import leaflocal
 import rawstore
 
 
+def entry_diagnostic_probe(address, after):
+    """Diagnostic markers for the known first USA entry's call and stack setup."""
+    before = {
+        0x028EA140: "    wwhd_game_entry_diag(c, 0x028EA140u, 7u, r1, r3);",
+        0x028EA148: "    wwhd_game_entry_diag(c, 0x028EA148u, 9u, r1, r3);",
+    }
+    after_probes = {
+        0x028EA120: (1, "r0", "r1"),
+        0x028EA124: (2, "r1", "r0"),
+        0x028EA128: (3, "r1 + 0x10u", "r30"),
+        0x028EA12C: (4, "r1 + 0x14u", "r31"),
+        0x028EA138: (5, "r1 + 0x0Cu", "r29"),
+        0x028EA13C: (6, "r1 + 0x1Cu", "r0"),
+        0x028EA140: (8, "r3", "c->lr"),
+        0x028EA148: (10, "r3", "c->lr"),
+    }
+    if not after:
+        return before.get(address)
+    probe = after_probes.get(address)
+    if not probe:
+        return None
+    phase, value_a, value_b = probe
+    return "    wwhd_game_entry_diag(c, 0x%08Xu, %du, %s, %s);" % (
+        address, phase, value_a, value_b)
+
+
 class _Output(io.StringIO):
     """An output file that is written only when its text changed: a run on the same game and tools leaves
     every file (and its time) as it was, so the build does not compile the game code again."""
@@ -143,7 +169,8 @@ class Recompiler:
     raw_stores = 0     # rawstore.py statistics (report.txt)
     single_stores = 0
 
-    def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False, game_module=False):
+    def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False, game_module=False,
+                 entry_diagnostics=False):
         """`build` is which build of the game `path` is (tools/recomp/builds.py); by default it is
         identified by its SHA-256, and an rpx that is none of them is refused."""
         self.build = build or game_builds.identify(path)
@@ -153,6 +180,7 @@ class Recompiler:
             raise ValueError("randomized builds cannot use decompiled function replacements")
         self.mod_hooks = mod_hooks
         self.game_module = game_module
+        self.entry_diagnostics = entry_diagnostics
         self.preserve_registers = preserve_registers or getattr(self.build, "randomizer", False)
         if getattr(self.build, "randomizer", False):
             from randomizer_compat import RPX_LIMITS
@@ -448,6 +476,8 @@ class Recompiler:
             # decomp build (hooked-body): the hook's original is the decompiled body (or this code, the slot's original)
             out.append("void f_%08X_orig(Cpu* __restrict c) { hookorig_%08X(c); }\n" % (name, name))
         out += ["void %s(Cpu* __restrict c) {" % fname, "    PPC_ENTER(0x%08Xu);" % start]
+        if self.entry_diagnostics and self.game_module and start == 0x028EA120:
+            out.append("    wwhd_game_entry_diag(c, 0x028EA120u, 0u, c->r[1], c->lr);")
         if self.mod_hooks:
             # guest mods: the check sits in the game's code (f_X, or f_X_orig behind a port hook), so the
             # port's own hooks (interpolation) stay outermost and mods hook the game's code
@@ -476,7 +506,15 @@ class Recompiler:
                     out.append("    wwhd_game_site(c, 0x%08Xu);" % self.sym(a))
                 else:
                     out.append("    ppc_host_call(c, site_%08X);" % self.sym(a))
+            if self.entry_diagnostics and self.game_module and start == 0x028EA120:
+                probe = entry_diagnostic_probe(a, after=False)
+                if probe:
+                    out.append(probe)
             out.append("    %s /* %08X: %08X */" % (s, a, w))
+            if self.entry_diagnostics and self.game_module and start == 0x028EA120:
+                probe = entry_diagnostic_probe(a, after=True)
+                if probe:
+                    out.append(probe)
         # fall through into the next function
         if self.cur_end < self.p.text_hi:
             # code falling into a hooked function continues with its original code
@@ -547,6 +585,8 @@ class Recompiler:
             f.write('#pragma once\n%s%s#include "ppc.h"\n\n' % ("#define PPC_CR_CHECK 1\n" if CR_CHECK else "", gqr))
             if getattr(self, "game_module", False):
                 f.write("void wwhd_game_hook(Cpu* c, uint32_t address);\nvoid wwhd_game_site(Cpu* c, uint32_t address);\n")
+                if self.entry_diagnostics:
+                    f.write("void wwhd_game_entry_diag(Cpu* c, uint32_t address, uint32_t phase, uint32_t a, uint32_t b);\n")
             if ppc2c.NAN_PROPAGATION:  # --ppc-nan-propagation: the helpers the float instructions call
                 f.write('#include "ppc_nan.h"\n\n')
             for e in self.sorted_entries:
@@ -751,6 +791,8 @@ if __name__ == "__main__":
                                     "its SHA-256 (%s)" % ", ".join(b.name for b in game_builds.all_builds()))
     ap.add_argument("--mod-hooks", action="store_true", default=os.environ.get("WWHD_RECOMP_MOD_HOOKS") == "1")
     ap.add_argument("--game-module", action="store_true", help="emit the iOS host/guest module ABI")
+    ap.add_argument("--entry-diagnostics", action="store_true",
+                    help="instrument the initial translated USA entry path (requires --game-module)")
     ap.add_argument("--randomizer", action="store_true", help="validate and translate a compatible randomized RPX (USA, EU or JP)")
     ap.add_argument("--expected-rpx-sha256", help="randomizer: require the exact RPX checked by setup")
     ap.add_argument("--preserve-registers", action="store_true",
@@ -766,6 +808,8 @@ if __name__ == "__main__":
         ap.error("--randomizer and --decomp-hooks cannot be combined")
     if a.game_module and a.decomp_hooks:
         ap.error("--game-module and --decomp-hooks cannot be combined")
+    if a.entry_diagnostics and not a.game_module:
+        ap.error("--entry-diagnostics requires --game-module")
     if a.expected_rpx_sha256 and not a.randomizer:
         ap.error("--expected-rpx-sha256 requires --randomizer")
     build = None
@@ -780,4 +824,5 @@ if __name__ == "__main__":
         if build is None:
             sys.exit("unknown build %r; known: %s" % (a.build, ", ".join(b.name for b in game_builds.all_builds())))
     Recompiler(a.rpx, build, mod_hooks=a.mod_hooks, decomp_hooks=a.decomp_hooks,
-               preserve_registers=a.preserve_registers, game_module=a.game_module).run(a.outdir, a.insns_per_file)
+               preserve_registers=a.preserve_registers, game_module=a.game_module,
+               entry_diagnostics=a.entry_diagnostics).run(a.outdir, a.insns_per_file)

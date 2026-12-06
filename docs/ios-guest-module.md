@@ -96,6 +96,11 @@ file, embeds only `WWHDGameAssets.json`, and leaves all game content outside the
 directory into the app's `Documents/game` folder once. `--game-root` retains the legacy option to bundle the
 tree directly. The external integrity scan reads files in bounded chunks and does not load the game tree into
 memory.
+
+For a private first-entry investigation, `build_local_game_module.py --entry-diagnostics` instruments USA
+entry `028EA120` only. Its `ENTRY_DIAG` messages bracket the first host trace/preemption callbacks, initial
+guest stack stores, and the `OSGetCurrentThread` and `OSIsDebuggerInitialized` calls. This option is intended
+for local diagnostic builds and adds no instrumentation to ordinary Guest.framework builds.
 The packager checks the host and guest ARM64 Mach-O slices, iOS minimum versions, framework install name,
 host Frameworks rpath and guest undefined-symbol list, then creates and hashes an unsigned IPA. SideStore or
 AltStore must sign it with the operator's personal free-account workflow. No signing, installation or launch

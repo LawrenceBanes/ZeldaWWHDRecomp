@@ -73,6 +73,9 @@ double ppc_frsqrte(double x);
 /* The game framework is loaded by the native host. Keep all host state behind its versioned
    callback table rather than importing runtime globals into the guest dylib. */
 void wwhd_game_enter(Cpu* c, uint32_t addr);
+#ifdef WWHD_GAME_ENTRY_DIAGNOSTICS
+void wwhd_game_entry_diag(Cpu* c, uint32_t address, uint32_t phase, uint32_t a, uint32_t b);
+#endif
 void ppc_preempt(Cpu* c);
 #define PPC_ENTER(a) wwhd_game_enter(c, (a))
 #else

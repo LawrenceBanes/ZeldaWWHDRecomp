@@ -5,6 +5,46 @@
 #include "wwhd_game_module_abi.h"
 
 static const WWHDGameHostV1 *g_game_host;
+
+#ifdef WWHD_GAME_ENTRY_DIAGNOSTICS
+static void append_text(char **out, const char *end, const char *text) {
+    while (*text && *out < end) *(*out)++ = *text++;
+}
+
+static void append_hex(char **out, const char *end, uint32_t value) {
+    static const char digits[] = "0123456789ABCDEF";
+    for (int shift = 28; shift >= 0 && *out < end; shift -= 4)
+        *(*out)++ = digits[(value >> shift) & 15u];
+}
+
+static void entry_log(Cpu *c, uint32_t address, const char *phase, uint32_t a, uint32_t b) {
+    if (address != 0x028EA120u || !g_game_host || !g_game_host->log) return;
+    char message[192];
+    char *p = message, *end = message + sizeof(message) - 1;
+    append_text(&p, end, "[ios-guest:ENTRY_DIAG] phase="); append_text(&p, end, phase);
+    append_text(&p, end, " address="); append_hex(&p, end, address);
+    append_text(&p, end, " a="); append_hex(&p, end, a);
+    append_text(&p, end, " b="); append_hex(&p, end, b);
+    if (c) {
+        append_text(&p, end, " pc="); append_hex(&p, end, c->pc);
+        append_text(&p, end, " lr="); append_hex(&p, end, c->lr);
+        append_text(&p, end, " guest_sp="); append_hex(&p, end, c->r[1]);
+        append_text(&p, end, " core="); append_hex(&p, end, c->core);
+    }
+    *p = 0;
+    g_game_host->log(g_game_host->context, message);
+}
+
+void wwhd_game_entry_diag(Cpu *c, uint32_t address, uint32_t phase, uint32_t a, uint32_t b) {
+    static const char *const phases[] = {
+        "after_ppc_enter", "after_mflr", "after_stwu", "after_save_r30", "after_save_r31",
+        "after_save_r29", "after_save_lr", "before_OSGetCurrentThread", "after_OSGetCurrentThread",
+        "before_OSIsDebuggerInitialized", "after_OSIsDebuggerInitialized"
+    };
+    if (phase < sizeof(phases) / sizeof(phases[0])) entry_log(c, address, phases[phase], a, b);
+}
+#endif
+
 uint8_t *g_mod_hook_flags;
 static const PpcFunc *g_mod_bodies;
 static unsigned g_mod_count;
@@ -29,8 +69,18 @@ int wwhd_game_module_bind(const WWHDGameHostV1 *host) {
 
 void wwhd_game_enter(Cpu *c, uint32_t address) {
     if (!g_game_host) return;
+#ifdef WWHD_GAME_ENTRY_DIAGNOSTICS
+    entry_log(c, address, "trace_callback_begin", c ? c->r[1] : 0, c ? c->lr : 0);
+#endif
     (void)g_game_host->runtime(g_game_host->context, WWHD_GAME_OP_TRACE_ENTER, c, address, 0);
+#ifdef WWHD_GAME_ENTRY_DIAGNOSTICS
+    entry_log(c, address, "trace_callback_done", c ? c->r[1] : 0, c ? c->lr : 0);
+    entry_log(c, address, "preempt_callback_begin", c ? c->r[1] : 0, c ? c->lr : 0);
+#endif
     ppc_preempt(c); /* The host callback performs the scheduler's ready check. */
+#ifdef WWHD_GAME_ENTRY_DIAGNOSTICS
+    entry_log(c, address, "preempt_callback_done", c ? c->r[1] : 0, c ? c->lr : 0);
+#endif
 }
 
 void wwhd_game_hook(Cpu *c, uint32_t address) {

@@ -50,6 +50,7 @@ jobs:
           python3 tools/installer/test_package_ipa.py
           python3 tools/installer/test_package_guest_ipa.py
           python3 tools/guest/test_module_abi.py
+          python3 tools/guest/test_entry_diagnostics.py
 
       - name: Apple installer regression checks
         run: |

@@ -55,6 +55,8 @@ def main():
     parser.add_argument("--sdk", type=pathlib.Path, default=os.environ.get("WWHD_IOS_SDK"),
                         help="locally available iPhoneOS SDK directory (never copied or uploaded)")
     parser.add_argument("--minimum-ios", default=os.environ.get("WWHD_IOS_MIN_VERSION", "17.0"))
+    parser.add_argument("--entry-diagnostics", action="store_true",
+                        help="instrument the first translated USA entry path for a private diagnostic build")
     args = parser.parse_args()
     if not args.rpx.is_file():
         parser.error("RPX does not exist: %s" % args.rpx)
@@ -84,18 +86,24 @@ def main():
         libsystem_interface, libsystem_source = required_libsystem_interface(sdk, objdir)
         print("libSystem linker interface:", libsystem_interface, "[", libsystem_source, "]", flush=True)
         generated = objdir / "gen"
-        run([sys.executable, ROOT / "tools/recomp/recomp.py", args.rpx, generated, "--game-module"])
+        recomp_args = [sys.executable, ROOT / "tools/recomp/recomp.py", args.rpx, generated, "--game-module"]
+        if args.entry_diagnostics:
+            recomp_args.append("--entry-diagnostics")
+        run(recomp_args)
         sources = sorted(generated.glob("code_*.c")) + [generated / "table.c", generated / "imports.c",
                                                           generated / "game_module.c"]
         sources += [ROOT / "runtime/src/game_module_compat.c", ROOT / "runtime/src/game_module_libc.c"]
         objects = []
         for index, source in enumerate(sources):
             obj = objdir / ("%03d.o" % index)
-            run([clang, "-target", "arm64-apple-ios" + args.minimum_ios, "-isysroot", sdk,
+            command = [clang, "-target", "arm64-apple-ios" + args.minimum_ios, "-isysroot", sdk,
                  "-O3", "-ffp-contract=off", "-fno-strict-aliasing", "-fwrapv", "-w",
                  "-fno-builtin" if source.name == "game_module_libc.c" else "-fno-stack-protector",
-                 "-fvisibility=hidden", "-DWWHD_GAME_MODULE=1", "-DWWHD_TVOS=1",
-                 "-I", generated, "-I", ROOT / "runtime/include", "-c", source, "-o", obj])
+                 "-fvisibility=hidden", "-DWWHD_GAME_MODULE=1", "-DWWHD_TVOS=1"]
+            if args.entry_diagnostics:
+                command.append("-DWWHD_GAME_ENTRY_DIAGNOSTICS=1")
+            command += ["-I", generated, "-I", ROOT / "runtime/include", "-c", source, "-o", obj]
+            run(command)
             objects.append(obj)
         binary = framework / "Guest"
         run([linker, "-dylib", "-arch", "arm64", "-platform_version", "ios", args.minimum_ios,
