@@ -35,12 +35,12 @@ superseded by this direct-ray test.
 
 One isolated run saved a single GanonM grass block to `final-test/user/WindCrafter/blocks.bin`
 (79 bytes, save format v2, cell `(0,0,-4)`). This confirms the write path and payload. A
-fresh-process run with that file copied into a separate profile stopped at the first gameplay
-frame before creative mode was enabled; it did not log the store load or actor respawn. A
-separate movement/collision run also ended before its scripted placement, so solid player
-collision has not been verified in live gameplay. The model package contains 12 collision
-triangles and the native actor path assigns that model as its collision mesh; this is setup
-evidence, not a collision pass.
+fresh process with that file in a separate profile reached the title and file-selection flow;
+captures confirm Quest Log 1 is Ganon's Tower with 20 hearts. It had not yet entered the room
+or logged the store load and actor respawn when this check ended. A separate movement/collision
+run also ended before its scripted placement, so solid player collision has not been verified
+in live gameplay. The model package contains 12 collision triangles and the native actor path
+assigns that model as its collision mesh; this is setup evidence, not a collision pass.
 
 ## Test save installed in slot 1
 
@@ -115,8 +115,9 @@ the Linux gameplay slice is together; no iOS artifact was created.
   `frame_2160.png` shows the block removed. The isolated run is under
   `/home/larry/WWHD-Mission02-private/linux/final-test4/`.
 - Persistence write — `final-test/user/WindCrafter/blocks.bin` is 79 bytes and contains one
-  GanonM grass block at `(0,0,-4)`. Fresh-process actor restoration remains unverified: the
-  reload attempt stopped after the first gameplay-frame setup and never logged store loading.
+  GanonM grass block at `(0,0,-4)`. The fresh-process check reached file select and confirmed
+  the intended slot visually, but had not reached the room; actor restoration remains
+  unverified because no store-load or actor-add log was produced.
 - Solid collision — unverified in gameplay. The GLB conversion reports 12 collision triangles
   and the actor spec points at the collision-enabled model, but the movement run ended before
   the scripted placement and produced no collision measurement.
