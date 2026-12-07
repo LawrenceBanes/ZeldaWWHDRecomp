@@ -1508,6 +1508,9 @@ add_executable(wua_test tools/wudextract/wua_test.cpp)
 target_link_libraries(wua_test PRIVATE wudcrypto wwhd_zstd)
 
 enable_testing()
+add_executable(windcrafter_core_test tests/windcrafter_core_test.cpp runtime/src/windcrafter_core.cpp)
+target_include_directories(windcrafter_core_test PRIVATE runtime/include)
+add_test(NAME windcrafter_core COMMAND windcrafter_core_test)
 # Every test runs with a user folder of its own (WWHD_USER_DIR: host::config_dir and all that follows it,
 # controls.json, settings.ini, the mod manager and its story caches, and on macOS also the states,
 # screenshots and display.plist, main.cpp apply_portable_mode), so no test writes into the player's
