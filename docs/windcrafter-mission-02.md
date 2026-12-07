@@ -5,9 +5,9 @@
 Branch `windcrafter/mission-02-first-contact` is based on Mission 01 commit `bbe2a729`.
 Commit `3f359f4b` adds stable string block IDs with a v1 save migration, section mesh
 generation, block ray queries, and a re-armed controller chord latch. The runtime adapter
-is uncommitted in `runtime/src/windcrafter_runtime.cpp` and
-`runtime/include/windcrafter/adapter.hpp`, with Link/input hook points in
-`runtime/src/mods/camera.cpp`.
+is checkpointed locally at `cad833c7238ea5d371449b48f96a7755aa0c74af` in
+`runtime/src/windcrafter_runtime.cpp` and `runtime/include/windcrafter/adapter.hpp`, with
+Link/input hook points in `runtime/src/mods/camera.cpp`.
 
 The feature is off by default and only responds in a loaded quest, never in title or file
 select. L3+R3 toggles creative block mode; while it is active, A places and B breaks. The
