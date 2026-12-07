@@ -518,6 +518,32 @@ std::optional<RayHit> raycast_blocks(const WorldStore& world, const SceneIdentit
     }
 }
 
+std::optional<RayHit> raycast_world_blocks(const WorldStore& world, const SceneIdentity& scene,
+                                           const CoordinateFrame& frame, Vec3 host_origin,
+                                           Vec3 host_direction, double max_host_distance) {
+    if (!valid(frame) || !std::isfinite(max_host_distance) || max_host_distance < 0 ||
+        !std::isfinite(host_origin.x) || !std::isfinite(host_origin.y) || !std::isfinite(host_origin.z) ||
+        !std::isfinite(host_direction.x) || !std::isfinite(host_direction.y) || !std::isfinite(host_direction.z))
+        return std::nullopt;
+    const std::array<double, 3> relative{host_origin.x - frame.host_origin.x,
+                                         host_origin.y - frame.host_origin.y,
+                                         host_origin.z - frame.host_origin.z};
+    const std::array<double, 3> direction{host_direction.x, host_direction.y, host_direction.z};
+    const std::array<std::int32_t, 3> cell_origin{frame.block_origin.x,
+                                                  frame.block_origin.y,
+                                                  frame.block_origin.z};
+    Vec3 block_origin{}, block_direction{};
+    double* origins[3] = {&block_origin.x, &block_origin.y, &block_origin.z};
+    double* directions[3] = {&block_direction.x, &block_direction.y, &block_direction.z};
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        *origins[axis] = static_cast<double>(cell_origin[axis]) +
+            relative[frame.axes[axis]] * frame.signs[axis] / frame.host_units_per_block;
+        *directions[axis] = direction[frame.axes[axis]] * frame.signs[axis];
+    }
+    return raycast_blocks(world, scene, block_origin, block_direction,
+                          max_host_distance / frame.host_units_per_block);
+}
+
 bool ChordLatch::update(std::uint32_t held_mask) {
     if (required_mask_ == 0) return false;
     const bool held = (held_mask & required_mask_) == required_mask_;

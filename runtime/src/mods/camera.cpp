@@ -81,6 +81,7 @@
 #include "mods.h"
 #include "../motion/motion.h"
 #include "runtime.h"
+#include "windcrafter/adapter.hpp"
 #include "../editor/editor_game.h"
 
 extern "C" {
@@ -399,6 +400,7 @@ void filter_pad(input::PadState& s) {
     leaf_filter_pad(s);
     lock_on_filter_pad(s);
     editor::filter_pad(s);  // the world editor's fly camera takes the controller (the game gets nothing)
+    windcrafter::adapter::filter_pad(s);
 }
 
 // the camera turned by the player lately: the right stick's manual camera ran, or the mouse / a swipe (and the
@@ -620,4 +622,5 @@ extern "C" void hook_0240EBB0(Cpu* c) {
     g_link.store(l, std::memory_order_relaxed);
     f_0240EBB0_orig(c);
     link_executed(l);
+    windcrafter::adapter::link_tick(c, l);
 }

@@ -186,6 +186,16 @@ int main() {
     hit = raycast_blocks(mesh_world, outset, {-18.5, 3.5, 42.5}, {1, 0, 0}, 2.0);
     assert(hit && (hit->cell == Cell{-17, 3, 42}) && (hit->normal == Cell{-1, 0, 0}));
 
+    // The host adapter supplies game-space coordinates (here 100 game units per block).
+    // Convert the ray origin and reach to grid space so a Link-height ray hits a block at feet level.
+    CoordinateFrame game_frame;
+    game_frame.host_units_per_block = 100;
+    WorldStore game_world;
+    assert(game_world.place(outset, {0, 0, -4}, "minecraft:grass_block"));
+    hit = raycast_world_blocks(game_world, outset, game_frame, {0, 50, 0}, {0, 0, -1}, 450);
+    assert(hit && (hit->cell == Cell{0, 0, -4}) && std::abs(hit->distance - 3.0) < 1e-12);
+    assert(!raycast_world_blocks(game_world, outset, game_frame, {0, 50, 0}, {0, 0, -1}, 299));
+
     // Controller toggle is edge-triggered and rearms only after the full chord is released.
     ChordLatch inventory_chord(0b11);
     assert(!inventory_chord.update(0b01));

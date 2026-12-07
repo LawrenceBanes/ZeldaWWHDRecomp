@@ -197,6 +197,11 @@ BlockMesh build_chunk_mesh(const WorldStore& world, const SceneIdentity& scene, 
 // Grid DDA ray query in block coordinates. Ties step all crossed axes, with a stable X/Y/Z normal.
 std::optional<RayHit> raycast_blocks(const WorldStore& world, const SceneIdentity& scene,
                                      Vec3 origin, Vec3 direction, double max_distance);
+// Host-space variant. Converts the origin/direction through the supplied coordinate frame and
+// converts max_distance from host units to block units before running the same DDA.
+std::optional<RayHit> raycast_world_blocks(const WorldStore& world, const SceneIdentity& scene,
+                                           const CoordinateFrame& frame, Vec3 host_origin,
+                                           Vec3 host_direction, double max_host_distance);
 
 // Edge-triggered controller chord latch: one signal per full press, rearmed after either key releases.
 class ChordLatch {
