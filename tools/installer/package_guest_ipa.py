@@ -42,8 +42,10 @@ def has_files_document_sharing(info: dict) -> bool:
 
 
 def validate_horizon_resources(root: Path):
-    required = ("registries.json", "items.json", "model-states.json", "assets", "data")
-    missing = [name for name in required if not (root / name).exists()]
+    required_files = ("registries.json", "items.json", "model-states.json")
+    required_directories = ("assets", "data")
+    missing = [name for name in required_files if not (root / name).is_file()]
+    missing.extend(name for name in required_directories if not (root / name).is_dir())
     if missing:
         raise ValueError("prepared Horizon resources are incomplete; missing " + ", ".join(missing))
 

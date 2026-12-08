@@ -83,7 +83,9 @@ jobs:
           test -s target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a
           test -n "$native_libs"
           xcrun --sdk iphoneos lipo -info target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a
-          xcrun --sdk iphoneos llvm-nm -g target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a | grep -q '_wwhd_horizon_start'
+          xcrun --sdk iphoneos llvm-nm -g target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a \
+            > "$RUNNER_TEMP/horizon-bridge-symbols.txt"
+          grep -q '_wwhd_horizon_start' "$RUNNER_TEMP/horizon-bridge-symbols.txt"
           echo "WWHD_HORIZON_BRIDGE_LIB=$RUNNER_TEMP/horizon-ios/target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a" >> "$GITHUB_ENV"
           echo "WWHD_HORIZON_SOURCE_DIR=$RUNNER_TEMP/horizon-ios" >> "$GITHUB_ENV"
           echo "WWHD_HORIZON_NATIVE_LIBRARIES=$native_libs" >> "$GITHUB_ENV"
@@ -162,8 +164,10 @@ jobs:
           PY
           if [[ "${{ inputs.build_windcrafter_horizon_bridge }}" == "true" ]]; then
             executable="$app/WindWakerHD"
-            xcrun --sdk iphoneos llvm-nm -gU "$executable" | grep -q '_wwhd_horizon_start'
-            if xcrun --sdk iphoneos otool -L "$executable" | grep -Eiq 'OpenGL|GLES|EGL'; then
+            xcrun --sdk iphoneos llvm-nm -gU "$executable" > "$RUNNER_TEMP/wwhd-host-symbols.txt"
+            grep -q '_wwhd_horizon_start' "$RUNNER_TEMP/wwhd-host-symbols.txt"
+            xcrun --sdk iphoneos otool -L "$executable" > "$RUNNER_TEMP/wwhd-host-libraries.txt"
+            if grep -Eiq 'OpenGL|GLES|EGL' "$RUNNER_TEMP/wwhd-host-libraries.txt"; then
               echo "::error::The WWHD iOS host has an OpenGL/GLES/EGL runtime dependency."
               exit 1
             fi
