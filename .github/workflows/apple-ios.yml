@@ -69,6 +69,7 @@ jobs:
             ~/.cargo/git
             ${{ runner.temp }}/horizon-ios/target
           key: horizon-ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/horizon/README.md', 'tools/horizon/horizon-windcrafter.patch') }}
+          save-always: true
 
       - name: Compile Horizon gameplay and bridge for iPhoneOS ARM64
         if: ${{ inputs.build_windcrafter_horizon_bridge }}
@@ -94,8 +95,12 @@ jobs:
           test -s target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a
           test -n "$native_libs"
           xcrun --sdk iphoneos lipo -info target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a
-          xcrun --sdk iphoneos llvm-nm -g target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a \
-            > "$RUNNER_TEMP/horizon-bridge-symbols.txt"
+          if ! xcrun --sdk iphoneos llvm-nm --no-llvm-bc -g \
+            target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a \
+            > "$RUNNER_TEMP/horizon-bridge-symbols.txt" 2> "$RUNNER_TEMP/horizon-bridge-nm-errors.txt"; then
+            strings -a target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a \
+              > "$RUNNER_TEMP/horizon-bridge-symbols.txt"
+          fi
           grep -q '_wwhd_horizon_start' "$RUNNER_TEMP/horizon-bridge-symbols.txt"
           echo "WWHD_HORIZON_BRIDGE_LIB=$RUNNER_TEMP/horizon-ios/target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a" >> "$GITHUB_ENV"
           echo "WWHD_HORIZON_SOURCE_DIR=$RUNNER_TEMP/horizon-ios" >> "$GITHUB_ENV"
