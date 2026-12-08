@@ -1,0 +1,2276 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 8773ff06cf..5ba9507ccc 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2935,6 +2935,16 @@ dependencies = [
+  "windows-sys 0.61.2",
+ ]
+ 
++[[package]]
++name = "horizon-windcrafter-bridge"
++version = "0.1.0"
++dependencies = [
++ "horizon-client",
++ "horizon-game",
++ "horizon-official",
++ "serde_json",
++]
++
+ [[package]]
+ name = "horizon-world"
+ version = "0.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index ea78ca0366..9fdfa21a94 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,6 +10,7 @@ members = [
+     "crates/horizon-mod-host",
+     "crates/horizon-game",
+     "crates/horizon-official",
++    "crates/horizon-windcrafter-bridge",
+     "crates/horizon-heartbeat",
+ 
+     "crates/horizon-core",
+diff --git a/crates/horizon-client-lib/Cargo.toml b/crates/horizon-client-lib/Cargo.toml
+index 8f9db1b06f..15db157860 100644
+--- a/crates/horizon-client-lib/Cargo.toml
++++ b/crates/horizon-client-lib/Cargo.toml
+@@ -28,7 +28,7 @@ mod_api = { package = "horizon-mod-vocab", path = "../horizon-mod-vocab" }
+ horizon-assets = { path = "../horizon-assets" }
+ horizon-client-core = { path = "../horizon-client-core" }
+ horizon-client-input = { path = "../horizon-client-input" }
+-horizon-client-render = { path = "../horizon-client-render" }
++horizon-client-render = { path = "../horizon-client-render", default-features = false }
+ horizon-command = { path = "../horizon-command" }
+ horizon-items = { path = "../horizon-items" }
+ horizon-core = { path = "../horizon-core" }
+@@ -127,11 +127,6 @@ objc2 = "0.6"
+ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSScreen"] }
+ objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
+ 
+-[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+-# OpenGL (WGL on Windows, EGL on Linux), the last fallback, for GPUs with no Vulkan or
+-# DirectX 12 driver (`graphicsApi`, graphics.rs).
+-wgpu = { version = "30.0.1", default-features = false, features = ["gles"] }
+-
+ [features]
+ # Scoped observations for compiled-guest executor tests only.
+ test-payload-probe = []
+@@ -139,7 +134,8 @@ test-payload-probe = []
+ test-publication-scope = []
+ # Non-consuming residency journal observation for game fixtures only.
+ test-residency-observer = []
+-default = ["audio", "controllers"]
++default = ["audio", "controllers", "gles"]
++gles = ["horizon-client-render/gles"]
+ # Dev-only: the ignored tracker-send benchmark uses the executable's allocator.
+ tracker-send-bench = []
+ # Sound output. Without it (and `controllers`) the program links neither libasound nor libudev on
+diff --git a/crates/horizon-client-render/Cargo.toml b/crates/horizon-client-render/Cargo.toml
+index bc9a7f758d..ea565526ce 100644
+--- a/crates/horizon-client-render/Cargo.toml
++++ b/crates/horizon-client-render/Cargo.toml
+@@ -8,6 +8,7 @@ description = "The client's world data, rendering and screens: chunks, meshing,
+ 
+ [dependencies]
+ stacker = "0.1"
++tempfile = "3.27.0"
+ horizon-guest-stack = { path = "../horizon-guest-stack" }
+ # The settings stores of the crates above the engine (docs/layers.md, "Platform registries").
+ horizon-hooks = { path = "../horizon-hooks" }
+@@ -73,15 +74,15 @@ rustix = { version = "1", default-features = false, features = ["std", "time"] }
+ 
+ [target.'cfg(target_os = "ios")'.dependencies]
+ objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString"] }
+-tempfile = "3.27.0"
+ 
+ [target.'cfg(windows)'.dependencies]
+ wgpu = { version = "30.0.1", default-features = false, features = ["dx12"] }
+ 
+-[target.'cfg(not(target_os = "macos"))'.dependencies]
+-wgpu = { version = "30.0.1", default-features = false, features = ["gles"] }
+-
+ [features]
++default = ["gles"]
++# Android and desktop may opt into the existing GLES backend. Embedded hosts can compile only
++# Vulkan/Metal (the renderer's base dependency) and avoid dragging GL libraries into their app.
++gles = ["wgpu/gles"]
+ # Sound output: horizon-client's `audio` feature.
+ audio = ["dep:cpal"]
+ # Helpers horizon-client's tests build their fixtures with.
+diff --git a/crates/horizon-client/Cargo.toml b/crates/horizon-client/Cargo.toml
+index b86b62e4c1..32751a4f13 100644
+--- a/crates/horizon-client/Cargo.toml
++++ b/crates/horizon-client/Cargo.toml
+@@ -29,7 +29,7 @@ horizon-client-gameplay = { path = "../horizon-client-gameplay" }
+ horizon-assets = { path = "../horizon-assets" }
+ horizon-client-core = { path = "../horizon-client-core" }
+ horizon-client-input = { path = "../horizon-client-input" }
+-horizon-client-render = { path = "../horizon-client-render" }
++horizon-client-render = { path = "../horizon-client-render", default-features = false }
+ horizon-command = { path = "../horizon-command" }
+ horizon-items = { path = "../horizon-items" }
+ horizon-core = { path = "../horizon-core" }
+@@ -144,11 +144,6 @@ objc2 = "0.6"
+ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSScreen"] }
+ objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
+ 
+-[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+-# OpenGL (WGL on Windows, EGL on Linux), the last fallback, for GPUs with no Vulkan or
+-# DirectX 12 driver (`graphicsApi`, graphics.rs).
+-wgpu = { version = "30.0.1", default-features = false, features = ["gles"] }
+-
+ [features]
+ # Private main-thread GPU/input regression probes; absent from shipping builds.
+ test-support = ["horizon-client-render/test-support"]
+@@ -156,7 +151,8 @@ test-support = ["horizon-client-render/test-support"]
+ # Source retention only: not compiled/tested on the fork; incompatible with typed residency.
+ # Do not enable (including via --all-features); integration is tracked in arismoko/horizon#3491.
+ upstream-parallel-mobs = ["horizon-gameplay/upstream-parallel-mobs"]
+-default = ["audio", "controllers", "horizon-extras"]
++default = ["audio", "controllers", "horizon-extras", "gles"]
++gles = ["horizon-client-render/gles", "horizon-client-lib/gles"]
+ # Scoped trait-mod installation for a mod's own tests.
+ testing = []
+ # Per-level-tick state digest for determinism checks (game/state_digest.rs).
+diff --git a/crates/horizon-client/src/benchmark.rs b/crates/horizon-client/src/benchmark.rs
+index 456a0378c0..4832151b14 100644
+--- a/crates/horizon-client/src/benchmark.rs
++++ b/crates/horizon-client/src/benchmark.rs
+@@ -195,6 +195,7 @@ impl Control {
+             .send(Request {
+                 line: line.to_owned(),
+                 reply,
++                host_pose: None,
+             })
+             .map_err(|_| "the game has exited".to_owned())?;
+         // Flights and loads reply when they finish.
+diff --git a/crates/horizon-client/src/client_lib.rs b/crates/horizon-client/src/client_lib.rs
+index 2e20fdb48d..ea33d5ffea 100644
+--- a/crates/horizon-client/src/client_lib.rs
++++ b/crates/horizon-client/src/client_lib.rs
+@@ -2,6 +2,30 @@
+ //! bindings between the validated simulation pieces and the game loop.
+ #![forbid(unsafe_code)]
+ extern crate self as horizon_client;
++
++/// The current Horizon game's data root. Standalone launches use the process working directory;
++/// embedded launches keep an explicit root so they never change the native host's cwd.
++static EMBEDDED_GAME_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
++
++pub fn game_dir() -> std::io::Result<std::path::PathBuf> {
++    EMBEDDED_GAME_DIR
++        .get()
++        .cloned()
++        .map(Ok)
++        .unwrap_or_else(std::env::current_dir)
++}
++
++pub fn set_embedded_game_dir(path: std::path::PathBuf) -> std::io::Result<()> {
++    let path = std::path::absolute(path)?;
++    match EMBEDDED_GAME_DIR.set(path.clone()) {
++        Ok(()) => Ok(()),
++        Err(_) if EMBEDDED_GAME_DIR.get() == Some(&path) => Ok(()),
++        Err(_) => Err(std::io::Error::new(
++            std::io::ErrorKind::AlreadyExists,
++            "Horizon embedded game directory was already set",
++        )),
++    }
++}
+ #[cfg(test)]
+ #[global_allocator]
+ static TEST_ALLOCATOR: horizon_threads::allocation_probe::Allocator =
+diff --git a/crates/horizon-client/src/control.rs b/crates/horizon-client/src/control.rs
+index 982ab890e2..aacd1c4255 100644
+--- a/crates/horizon-client/src/control.rs
++++ b/crates/horizon-client/src/control.rs
+@@ -138,6 +138,95 @@ fn same_token(a: &str, b: &str) -> bool {
+ pub struct Request {
+     pub line: String,
+     pub reply: mpsc::Sender<String>,
++    /// A typed pose update from the native WindCrafter host. Socket clients can only submit
++    /// command lines; the in-process bridge uses this field to keep host coordinates binary-safe.
++    pub host_pose: Option<HostPose>,
++}
++
++/// Link's authoritative host transform, expressed in the configured Horizon world coordinates.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct HostPose {
++    pub sequence: u64,
++    pub position: [f64; 3],
++    pub yaw: f32,
++    pub pitch: f32,
++    /// Optional host-selected targeting ray. WWHD supplies this from its native camera/Link ray
++    /// so Minecraft interactions use the exact host view, not a second reconstructed camera.
++    pub view_ray: Option<HostRay>,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct HostRay {
++    pub origin: [f64; 3],
++    pub direction: [f64; 3],
++}
++
++/// A request handle for code linked into this process. Replies are delivered only after the
++/// Horizon game thread has applied the request, just like requests arriving over Agent Control.
++#[derive(Clone)]
++pub struct EmbeddedControl {
++    sender: mpsc::Sender<Request>,
++}
++
++impl EmbeddedControl {
++    pub fn command(&self, line: impl Into<String>) -> io::Result<String> {
++        self.submit(line.into(), None)
++    }
++
++    pub fn host_pose(&self, pose: HostPose) -> io::Result<String> {
++        self.submit(String::new(), Some(pose))
++    }
++
++    /// Queue a pose without blocking the host's frame thread. A subsequent synchronous command
++    /// observes it after the game thread drains this FIFO request.
++    pub fn queue_host_pose(&self, pose: HostPose) -> io::Result<()> {
++        let (reply, _answer) = mpsc::channel();
++        self.sender
++            .send(Request {
++                line: String::new(),
++                reply,
++                host_pose: Some(pose),
++            })
++            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "Horizon session stopped"))
++    }
++
++    fn submit(&self, line: String, host_pose: Option<HostPose>) -> io::Result<String> {
++        let (reply, answer) = mpsc::channel();
++        self.sender
++            .send(Request {
++                line,
++                reply,
++                host_pose,
++            })
++            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "Horizon session stopped"))?;
++        answer
++            .recv_timeout(std::time::Duration::from_secs(2))
++            .map_err(|error| match error {
++                mpsc::RecvTimeoutError::Timeout => {
++                    io::Error::new(io::ErrorKind::TimedOut, "Horizon game thread did not answer")
++                }
++                mpsc::RecvTimeoutError::Disconnected => {
++                    io::Error::new(io::ErrorKind::BrokenPipe, "Horizon session stopped")
++                }
++            })
++    }
++}
++
++static EMBEDDED_CONTROL: std::sync::OnceLock<std::sync::Mutex<Option<EmbeddedControl>>> =
++    std::sync::OnceLock::new();
++
++fn embedded_slot() -> &'static std::sync::Mutex<Option<EmbeddedControl>> {
++    EMBEDDED_CONTROL.get_or_init(|| std::sync::Mutex::new(None))
++}
++
++pub fn embedded_control() -> Option<EmbeddedControl> {
++    embedded_slot().lock().ok()?.clone()
++}
++
++fn publish_embedded_control(control: EmbeddedControl) {
++    if let Ok(mut slot) = embedded_slot().lock() {
++        *slot = Some(control);
++    }
+ }
+ 
+ pub struct Server {
+@@ -324,6 +413,15 @@ impl Server {
+             port: None,
+         }
+     }
++    /// A process-local control channel for a native host. No socket, protocol text transport or
++    /// subprocess is created; requests still execute on Horizon's game thread.
++    pub fn embedded() -> Self {
++        let server = Self::local();
++        publish_embedded_control(EmbeddedControl {
++            sender: server.sender.clone(),
++        });
++        server
++    }
+     /// How many clients are connected.
+     pub fn clients(&self) -> usize {
+         self.clients.load(Ordering::Relaxed)
+@@ -453,7 +551,14 @@ fn serve(stream: Stream, sender: &mpsc::Sender<Request>) {
+             continue;
+         }
+         let (reply, response) = mpsc::channel();
+-        if sender.send(Request { line, reply }).is_err() {
++        if sender
++            .send(Request {
++                line,
++                reply,
++                host_pose: None,
++            })
++            .is_err()
++        {
+             return;
+         }
+         // The game dropping the reply sender means it exited mid-command.
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index 57c85297b9..486c86cb86 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -10,14 +10,21 @@ pub(crate) mod runtime_environment;
+ /// relative launch paths are frozen. Requested game-dir/account IO still waits
+ /// until after validation and leases; this is platform sandbox initialization.
+ #[cfg(target_os = "ios")]
+-fn into_app_sandbox() -> Result<std::path::PathBuf, String> {
++fn app_documents_dir() -> Result<std::path::PathBuf, String> {
+     let documents = std::env::var_os("HOME")
+         .filter(|home| !home.is_empty())
+         .map(|home| std::path::PathBuf::from(home).join("Documents"))
+         .ok_or("iOS gave this app no HOME")?;
+     let describe = |error: std::io::Error| format!("{}: {error}", documents.display());
+     std::fs::create_dir_all(&documents).map_err(describe)?;
+-    std::env::set_current_dir(&documents).map_err(describe)?;
++    Ok(documents)
++}
++
++#[cfg(target_os = "ios")]
++fn into_app_sandbox() -> Result<std::path::PathBuf, String> {
++    let documents = app_documents_dir()?;
++    std::env::set_current_dir(&documents)
++        .map_err(|error| format!("{}: {error}", documents.display()))?;
+     Ok(documents)
+ }
+ 
+@@ -26,6 +33,7 @@ pub struct Startup {
+     launch: LaunchArguments,
+     options: game::Options,
+     _capture: Option<horizon_mod_package::output::Capture>,
++    standalone: bool,
+ }
+ 
+ impl Startup {
+@@ -40,36 +48,63 @@ impl Startup {
+ /// The trusted native sandbox is entered before freezing launch paths. Account IO,
+ /// requested game-folder changes and command registration wait until after leases.
+ pub fn prepare() -> Startup {
++    prepare_arguments(std::env::args_os().skip(1), true).unwrap_or_else(|error| {
++        eprintln!("Horizon: {error}");
++        std::process::exit(game::exit_code::USAGE);
++    })
++}
++
++/// Prepare an in-process game start with host-supplied arguments. Embedded callers already own
++/// the process working directory, so this path never enters Horizon's standalone holder or
++/// changes the process-wide current directory.
++pub fn prepare_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Startup, String> {
++    prepare_arguments(args, false)
++}
++
++fn prepare_arguments(
++    args: impl IntoIterator<Item = std::ffi::OsString>,
++    standalone: bool,
++) -> Result<Startup, String> {
+     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+-    horizon_mod_package::holder::enter();
++    if standalone {
++        horizon_mod_package::holder::enter();
++    }
+     #[cfg(target_os = "ios")]
+-    if let Err(error) = into_app_sandbox() {
++    if standalone && let Err(error) = into_app_sandbox() {
+         eprintln!("Horizon: {error}");
+         std::process::exit(game::exit_code::USAGE);
+     }
+     let result: crate::Result<_> = (|| {
+         let mut command = std::process::Command::new(std::env::current_exe()?);
+-        command.args(std::env::args_os().skip(1));
++        command.args(args);
+         let launch = LaunchArguments::for_command(&command)?;
+         let options = game::Options::validate(launch.clone())?;
+         Ok((launch, options))
+     })();
+-    let (launch, options) = result.unwrap_or_else(|error| {
+-        eprintln!("Horizon: {error}");
+-        std::process::exit(game::exit_code::USAGE);
+-    });
++    let (launch, options) = match result {
++        Ok(value) => value,
++        Err(error) if standalone => {
++            eprintln!("Horizon: {error}");
++            std::process::exit(game::exit_code::USAGE);
++        }
++        Err(error) => return Err(error.to_string()),
++    };
+     let Some(options) = options else {
+-        std::process::exit(0);
++        if standalone {
++            std::process::exit(0);
++        }
++        return Err("embedded game launch received an informational request".into());
+     };
+     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+-    let capture = horizon_mod_package::holder::acquire(&launch);
++    let capture = standalone.then(|| horizon_mod_package::holder::acquire(&launch)).flatten();
+     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+     let capture = None;
+-    Startup {
++    Ok(Startup {
+         launch,
+         options,
+         _capture: capture,
+-    }
++        standalone,
++    })
+ }
+ 
+ /// Refuse startup if any merged copy could not be installed, before loading any mod.
+@@ -128,13 +163,16 @@ pub fn start<G>(
+         launch,
+         options,
+         _capture,
++        standalone,
+     } = startup;
++    #[cfg(not(target_os = "ios"))]
++    let _ = standalone;
+     runtime_environment::capture(&launch);
+     horizon_threads::configure_allocator();
+     // Before the event loop: iOS asks for the AirPlay scene's delegate by name when a display connects.
+     horizon_airplay::register();
+     #[cfg(target_os = "ios")]
+-    let documents = match into_app_sandbox() {
++    let documents = match if standalone { into_app_sandbox() } else { app_documents_dir() } {
+         Ok(documents) => documents,
+         Err(error) => {
+             eprintln!("Horizon: {error}");
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index f4d9e18147..4b1b8f6125 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -1700,6 +1700,9 @@ struct Game<'a> {
+     /// search tab, so the letter it carries is not typed into the box.
+     creative_ignore_text: bool,
+     control: Option<horizon_client::control::Server>,
++    /// The last host transform accepted over WindCrafter's in-process bridge.
++    host_pose_sequence: u64,
++    host_aim: Option<([f64; 3], [f64; 3])>,
+     /// The Agent Control setting the socket was last opened or closed for (`agent_settings`).
+     agent_control_on: bool,
+     /// When an agent's last command came.
+@@ -2270,6 +2273,9 @@ impl Game<'_> {
+     /// crosshair target (blocks, fluids, entities, mod raycasts) is found
+     /// along this ray, so a tracked controller can stand in for it.
+     fn aim(&self) -> Option<([f64; 3], [f64; 3])> {
++        if let Some(ray) = self.host_aim {
++            return Some(ray);
++        }
+         // Minecraft.pick: from the camera entity's eyes along its view
+         // (LivingEntity.getViewYRot: the head's yaw).
+         if let Some(e) = self.spectated_camera_snapshot() {
+@@ -6532,7 +6538,7 @@ impl Game<'_> {
+         lan::sync::forget_sync_data();
+         lan::sync::forget_server_sources();
+         let mut title = self
+-            .new_title(std::env::current_dir()?.join("saves"))
++            .new_title(crate::game_dir()?.join("saves"))
+             .with_user(|| self.options.player_name());
+         title.last_server = self.settings.file.string("lastServer");
+         title.skip_multiplayer_warning = self.settings.file.bool("skipMultiplayerWarning");
+@@ -10591,7 +10597,7 @@ impl<'a> Game<'a> {
+         streaming.paused = true;
+         let level = Level::default();
+         let save = Arc::new(SaveDir::new(
+-            std::env::current_dir()?
++            crate::game_dir()?
+                 .join("saves")
+                 .join(".horizon-title"),
+             horizon_client::save::LevelShape::OVERWORLD,
+@@ -10997,7 +11003,7 @@ impl<'a> Game<'a> {
+             text_display_vertices: 0,
+             skin_downloads: RefCell::new({
+                 let mut downloads = horizon_client::skins::Downloader::new(
+-                    std::env::current_dir()
++                    crate::game_dir()
+                         .unwrap_or_default()
+                         .join("assets/skins"),
+                 );
+@@ -11054,6 +11060,8 @@ impl<'a> Game<'a> {
+             creative_screen: prepared.creative_screen,
+             creative_ignore_text: false,
+             control: None,
++            host_pose_sequence: 0,
++            host_aim: None,
+             agent_control_on: false,
+             agent_last: None,
+             frame_stats: Default::default(),
+@@ -11128,7 +11136,7 @@ impl<'a> Game<'a> {
+             debug_keys: Default::default(),
+             debug_charts: Default::default(),
+             debug_entries: horizon_client::debug_entries::DebugEntries::load(
+-                &std::env::current_dir().unwrap_or_default(),
++                &crate::game_dir().unwrap_or_default(),
+             ),
+             debug_options: None,
+             memory_meter: Default::default(),
+@@ -11430,7 +11438,7 @@ pub(crate) fn run_with(
+         return Err(error.into());
+     }
+     let _retirement = ProcessResourceRetirement {
+-        home: std::env::current_dir()?,
++        home: crate::game_dir()?,
+     };
+     let mut early_settings = Settings::load(&Game::options_path());
+     options
+@@ -11438,7 +11446,7 @@ pub(crate) fn run_with(
+         .capture_code_switches(&early_settings.mods.disabled);
+     options
+         .mods
+-        .select(&std::env::current_dir()?, &early_settings.mods.enabled);
++        .select(&crate::game_dir()?, &early_settings.mods.enabled);
+     let mod_phase = mod_api::__private::PhaseOwner::new(mod_api::__private::ModPhase::Packages);
+     api_values::install_packages(options.mods.native.packages(), &options.mods.selected)?;
+     mods::install_registration_data(&vanilla_root)?;
+@@ -11515,7 +11523,7 @@ pub(crate) fn run_with(
+     }
+     // Snapshots of derived tables live in the game folder, never beside the
+     // shared resources.
+-    Behaviours::set_cache_dir(std::env::current_dir()?.join(".horizon-cache"));
++    Behaviours::set_cache_dir(crate::game_dir()?.join(".horizon-cache"));
+     if !synchronous_startup(&options) {
+         return run_loading(options, early_settings, vanilla_root, None, started);
+     }
+diff --git a/crates/horizon-client/src/game/administration/commands/compute.rs b/crates/horizon-client/src/game/administration/commands/compute.rs
+index d6b8832e11..54f08ffc9b 100644
+--- a/crates/horizon-client/src/game/administration/commands/compute.rs
++++ b/crates/horizon-client/src/game/administration/commands/compute.rs
+@@ -566,7 +566,7 @@ mod tests {
+             &mut |_, _| unreachable!(),
+         )
+         .unwrap();
+-        let fixture = std::env::current_dir()
++        let fixture = crate::game_dir()
+             .unwrap()
+             .join("compute-owner-providers");
+         for (registry, value) in [
+diff --git a/crates/horizon-client/src/game/administration/commands/data.rs b/crates/horizon-client/src/game/administration/commands/data.rs
+index e9fa4cbf4e..069c0c7765 100644
+--- a/crates/horizon-client/src/game/administration/commands/data.rs
++++ b/crates/horizon-client/src/game/administration/commands/data.rs
+@@ -2924,7 +2924,7 @@ mod retained_orb_uuid_tests {
+         let mut options = Options::parse(
+             [
+                 "--game-dir".to_owned(),
+-                std::env::current_dir()
++                crate::game_dir()
+                     .unwrap()
+                     .to_string_lossy()
+                     .into_owned(),
+diff --git a/crates/horizon-client/src/game/administration/commands/execute.rs b/crates/horizon-client/src/game/administration/commands/execute.rs
+index 33d6329af1..645ebf1399 100644
+--- a/crates/horizon-client/src/game/administration/commands/execute.rs
++++ b/crates/horizon-client/src/game/administration/commands/execute.rs
+@@ -1621,7 +1621,7 @@ mod terminal_fork_tests {
+         .unwrap();
+         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+         options.resources = root.clone();
+-        options.game_dir = Some(std::env::current_dir().unwrap().join("game"));
++        options.game_dir = Some(crate::game_dir().unwrap().join("game"));
+         options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
+         let mut game = Game::new(
+             &loaded.resources,
+diff --git a/crates/horizon-client/src/game/administration/commands/extra.rs b/crates/horizon-client/src/game/administration/commands/extra.rs
+index 43202647e8..3a315f3aba 100644
+--- a/crates/horizon-client/src/game/administration/commands/extra.rs
++++ b/crates/horizon-client/src/game/administration/commands/extra.rs
+@@ -955,7 +955,7 @@ impl Game<'_> {
+         };
+         let functions = self.functions_named(&id)?;
+         let output = format!("debug-trace-{}.txt", filename_date_time());
+-        let dir = std::env::current_dir().unwrap_or_default().join("debug");
++        let dir = crate::game_dir().unwrap_or_default().join("debug");
+         let mut trace = String::new();
+         let mut total = 0;
+         let mut traced: Vec<String> = Vec::new();
+diff --git a/crates/horizon-client/src/game/administration/commands/items.rs b/crates/horizon-client/src/game/administration/commands/items.rs
+index 3ecc28463f..0e1a1df508 100644
+--- a/crates/horizon-client/src/game/administration/commands/items.rs
++++ b/crates/horizon-client/src/game/administration/commands/items.rs
+@@ -1854,7 +1854,7 @@ mod stand_equip_event_tests {
+         let mut options = Options::parse(
+             [
+                 "--game-dir".to_owned(),
+-                std::env::current_dir()
++                crate::game_dir()
+                     .unwrap()
+                     .to_string_lossy()
+                     .into_owned(),
+@@ -2769,7 +2769,7 @@ mod registered_slot_source_read_tests {
+         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+         game.build_registries();
+         game.set_allow_commands(true);
+-        let root = std::env::current_dir()
++        let root = crate::game_dir()
+             .unwrap()
+             .join("registered-slot-read-world");
+         assert!(!root.exists());
+@@ -2869,7 +2869,7 @@ mod registered_slot_source_preservation_tests {
+         let mut game = crate::game::game_tests::tests::server_game(resources);
+         game.build_registries();
+         game.set_allow_commands(true);
+-        let root = std::env::current_dir().unwrap().join(name);
++        let root = crate::game_dir().unwrap().join(name);
+         assert!(!root.exists());
+         let mut high = std::path::PathBuf::new();
+         for (pack, limit) in [("a-low", 1), ("parity", 3)] {
+diff --git a/crates/horizon-client/src/game/administration/commands/mod.rs b/crates/horizon-client/src/game/administration/commands/mod.rs
+index 98c160594f..b20163066b 100644
+--- a/crates/horizon-client/src/game/administration/commands/mod.rs
++++ b/crates/horizon-client/src/game/administration/commands/mod.rs
+@@ -4772,7 +4772,7 @@ mod query_feedback_tests {
+         let mut options = Options::parse(
+             [
+                 "--game-dir".to_owned(),
+-                std::env::current_dir()
++                crate::game_dir()
+                     .unwrap()
+                     .to_string_lossy()
+                     .into_owned(),
+diff --git a/crates/horizon-client/src/game/administration/functions.rs b/crates/horizon-client/src/game/administration/functions.rs
+index 82898877f3..c3da849c52 100644
+--- a/crates/horizon-client/src/game/administration/functions.rs
++++ b/crates/horizon-client/src/game/administration/functions.rs
+@@ -1635,7 +1635,7 @@ mod tests {
+     fn first_world_open_admits_block_function() {
+         crate::game::native_entity_refs::tests::with_game(|game| {
+             let folder = "first-open-block-function";
+-            let world = std::env::current_dir().unwrap().join("saves").join(folder);
++            let world = crate::game_dir().unwrap().join("saves").join(folder);
+             let pack = world.join("datapacks/first_open");
+             let functions = pack.join("data/first_open/function");
+             std::fs::create_dir_all(&functions).unwrap();
+@@ -1824,7 +1824,7 @@ mod tests {
+                 (0, 0),
+                 std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+             );
+-            game.world_root = std::env::current_dir().unwrap().join("h155-causal-world");
++            game.world_root = crate::game_dir().unwrap().join("h155-causal-world");
+             let pack = game.world_root.join("datapacks/h155_causal");
+             let dir = pack.join("data/h155c/function");
+             std::fs::create_dir_all(&dir).unwrap();
+@@ -2129,7 +2129,7 @@ mod tests {
+                 (0, 0),
+                 std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+             );
+-            game.world_root = std::env::current_dir().unwrap().join("h155-world");
++            game.world_root = crate::game_dir().unwrap().join("h155-world");
+             let pack = game.world_root.join("datapacks/h155_unit");
+             let dir = pack.join("data/h155/function");
+             std::fs::create_dir_all(&dir).unwrap();
+@@ -2494,7 +2494,7 @@ mod tests {
+     fn world_open_loads_functions_before_first_tick() {
+         use crate::game::{native_entity_refs::tests::with_game, world_loading::WorldRequest};
+ 
+-        let root = std::env::current_dir()
++        let root = crate::game_dir()
+             .unwrap()
+             .join("target")
+             .join(format!("world-open-datapacks-{}", std::process::id()));
+diff --git a/crates/horizon-client/src/game/interface/advancements/mod.rs b/crates/horizon-client/src/game/interface/advancements/mod.rs
+index 6a0782e133..6d87e7ec55 100644
+--- a/crates/horizon-client/src/game/interface/advancements/mod.rs
++++ b/crates/horizon-client/src/game/interface/advancements/mod.rs
+@@ -2933,7 +2933,7 @@ mod tests {
+         let mut options = Options::parse(
+             [
+                 "--game-dir".to_owned(),
+-                std::env::current_dir()
++                crate::game_dir()
+                     .unwrap()
+                     .to_string_lossy()
+                     .into_owned(),
+@@ -3320,7 +3320,7 @@ mod structure_tag_tests {
+         let mut options = Options::parse(
+             [
+                 "--game-dir".to_owned(),
+-                std::env::current_dir()
++                crate::game_dir()
+                     .unwrap()
+                     .to_string_lossy()
+                     .into_owned(),
+@@ -3699,7 +3699,7 @@ mod movement_predicate_tests {
+         assert!(game.run_command("forceload add 0 0"));
+         assert!(game.run_command("fill 0 199 0 15 199 15 stone"));
+         assert!(game.world.loaded(4, 4));
+-        let root = std::env::current_dir().unwrap().join("movement-world");
++        let root = crate::game_dir().unwrap().join("movement-world");
+         let pack = root.join("datapacks/movement");
+         let folder = pack.join("data/motion/predicate");
+         std::fs::create_dir_all(&folder).unwrap();
+diff --git a/crates/horizon-client/src/game/interface/building_players.rs b/crates/horizon-client/src/game/interface/building_players.rs
+index 45e905aebb..8a9bdf2b86 100644
+--- a/crates/horizon-client/src/game/interface/building_players.rs
++++ b/crates/horizon-client/src/game/interface/building_players.rs
+@@ -222,7 +222,7 @@ mod tests {
+         let mut options = Options::parse(
+             [
+                 "--game-dir".to_owned(),
+-                std::env::current_dir()
++                crate::game_dir()
+                     .unwrap()
+                     .to_string_lossy()
+                     .into_owned(),
+diff --git a/crates/horizon-client/src/game/interface/chat.rs b/crates/horizon-client/src/game/interface/chat.rs
+index ec775b7c15..396dcde5df 100644
+--- a/crates/horizon-client/src/game/interface/chat.rs
++++ b/crates/horizon-client/src/game/interface/chat.rs
+@@ -379,7 +379,7 @@ impl UiState {
+     /// in the game folder (`ChatComponent`'s constructor).
+     pub fn new() -> Self {
+         let mut ui = Self::default();
+-        if let Ok(dir) = std::env::current_dir() {
++        if let Ok(dir) = crate::game_dir() {
+             ui.chat.load_history(&dir);
+         }
+         ui
+diff --git a/crates/horizon-client/src/game/interface/cosmetics/mod.rs b/crates/horizon-client/src/game/interface/cosmetics/mod.rs
+index f31cbdd6f8..7700e8978a 100644
+--- a/crates/horizon-client/src/game/interface/cosmetics/mod.rs
++++ b/crates/horizon-client/src/game/interface/cosmetics/mod.rs
+@@ -132,7 +132,7 @@ fn account() -> Option<(
+ )> {
+     let session = horizon_client::auth::current()?;
+     let uuid = format!("{:032x}", session.uuid);
+-    Some((session, uuid, std::env::current_dir().ok()?))
++    Some((session, uuid, crate::game_dir().ok()?))
+ }
+ 
+ /// Asks the service whether the signed-in account owns a cosmetic and keeps the answer in the
+@@ -317,7 +317,7 @@ impl Cosmetics {
+             .unwrap_or_else(|_| horizon_cosmetics::API.to_owned());
+         let agent = format!("Horizon/{}", env!("CARGO_PKG_VERSION"));
+         // Beside the downloaded skins (`assets/skins` in the game folder).
+-        let cache = std::env::current_dir()
++        let cache = crate::game_dir()
+             .unwrap_or_default()
+             .join("assets/cosmetics");
+         let http = horizon_cosmetics::Http::new(&api, &agent);
+diff --git a/crates/horizon-client/src/game/interface/dedicated/mod.rs b/crates/horizon-client/src/game/interface/dedicated/mod.rs
+index d62e818148..7b9669a2ef 100644
+--- a/crates/horizon-client/src/game/interface/dedicated/mod.rs
++++ b/crates/horizon-client/src/game/interface/dedicated/mod.rs
+@@ -500,7 +500,7 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
+         }
+     };
+     if init_settings {
+-        let abs = |p: &PathBuf| std::env::current_dir().map_or(p.clone(), |d| d.join(p));
++        let abs = |p: &PathBuf| crate::game_dir().map_or(p.clone(), |d| d.join(p));
+         log(
+             "INFO",
+             &format!(
+@@ -1024,8 +1024,8 @@ impl Game<'_> {
+             .ok_or("dedicated server not prepared")?;
+         // Main's WorldLoader: a new world's dimensions come from
+         // server.properties before the server starts.
+-        let world_dir = std::env::current_dir()?.join(&universe).join(&level_name);
+-        let allowlist = std::env::current_dir()?
++        let world_dir = crate::game_dir()?.join(&universe).join(&level_name);
++        let allowlist = crate::game_dir()?
+             .join(&universe)
+             .join("allowed_symlinks.txt");
+         let session_lock =
+diff --git a/crates/horizon-client/src/game/interface/options.rs b/crates/horizon-client/src/game/interface/options.rs
+index d97639ac41..b2690b4de6 100644
+--- a/crates/horizon-client/src/game/interface/options.rs
++++ b/crates/horizon-client/src/game/interface/options.rs
+@@ -87,7 +87,7 @@ impl Game<'_> {
+     }
+     /// The game folder (the working directory): what its players share, saves, packs, mods.
+     pub(super) fn game_dir() -> std::path::PathBuf {
+-        std::env::current_dir().unwrap_or_default()
++        crate::game_dir().unwrap_or_default()
+     }
+     /// `shaderpacks/` in the game folder.
+     pub(super) fn shader_packs_dir() -> std::path::PathBuf {
+diff --git a/crates/horizon-client/src/game/interface/shader_packs.rs b/crates/horizon-client/src/game/interface/shader_packs.rs
+index 517d2bf8b1..44fa2c9a0e 100644
+--- a/crates/horizon-client/src/game/interface/shader_packs.rs
++++ b/crates/horizon-client/src/game/interface/shader_packs.rs
+@@ -414,7 +414,7 @@ pub(super) fn command(
+     if verb == "shader-pack-status" {
+         return Ok(Some((shader_status(settings), false)));
+     }
+-    let root = std::env::current_dir()?;
++    let root = crate::game_dir()?;
+     let directory = root.join("shaderpacks");
+     let packs = horizon_client::shader_pack_list::scan(&directory);
+     let arg = line.trim_start().strip_prefix(verb).unwrap_or("").trim();
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+index de4ed7e7f5..db18704d43 100644
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -129,7 +129,7 @@ impl StartupMenu {
+         self.root = root;
+         if self.title.is_none() {
+             let mut title = Title::new(
+-                std::env::current_dir().unwrap_or_default().join("saves"),
++                crate::game_dir().unwrap_or_default().join("saves"),
+                 &self.root,
+                 splashes,
+             );
+@@ -1843,7 +1843,7 @@ mod tests {
+         }
+         // Only this exact test runs in the child. Keep the game directory empty,
+         // separate from the isolated homes created by run_fresh_cases.
+-        let previous_dir = std::env::current_dir().unwrap();
++        let previous_dir = crate::game_dir().unwrap();
+         let scratch = tempfile::tempdir().unwrap();
+         std::env::set_current_dir(scratch.path()).unwrap();
+         struct Loop;
+@@ -1853,7 +1853,7 @@ mod tests {
+         }
+         let root =
+             PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").expect("prepared resources"));
+-        let game_dir = std::env::current_dir().unwrap();
++        let game_dir = crate::game_dir().unwrap();
+         assert!(
+             std::fs::read_dir(&game_dir).unwrap().next().is_none(),
+             "run the built test executable directly from an empty scratch game directory"
+diff --git a/crates/horizon-client/src/game/items/potions.rs b/crates/horizon-client/src/game/items/potions.rs
+index 03c1b9e1a8..0f63f2d336 100644
+--- a/crates/horizon-client/src/game/items/potions.rs
++++ b/crates/horizon-client/src/game/items/potions.rs
+@@ -4593,7 +4593,7 @@ mod arrow_contents {
+         .unwrap();
+         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+         options.resources = root.clone();
+-        options.game_dir = Some(std::env::current_dir().unwrap());
++        options.game_dir = Some(crate::game_dir().unwrap());
+         options.execution_role = execution_role::ExecutionRole::IntegratedServer;
+         let mut game = Game::new(
+             &loaded.resources,
+diff --git a/crates/horizon-client/src/game/mobs/creatures/mod.rs b/crates/horizon-client/src/game/mobs/creatures/mod.rs
+index 4ac4d2a2df..604b80bd09 100644
+--- a/crates/horizon-client/src/game/mobs/creatures/mod.rs
++++ b/crates/horizon-client/src/game/mobs/creatures/mod.rs
+@@ -9034,7 +9034,7 @@ mod local_sound_event_tests {
+         let mut options = Options::parse(
+             [
+                 "--game-dir".to_owned(),
+-                std::env::current_dir()
++                crate::game_dir()
+                     .unwrap()
+                     .to_string_lossy()
+                     .into_owned(),
+@@ -10093,7 +10093,7 @@ mod conversion_tag_tests {
+         let mut options = Options::parse(
+             [
+                 "--game-dir".to_owned(),
+-                std::env::current_dir()
++                crate::game_dir()
+                     .unwrap()
+                     .to_string_lossy()
+                     .into_owned(),
+diff --git a/crates/horizon-client/src/game/modding/mods/mod.rs b/crates/horizon-client/src/game/modding/mods/mod.rs
+index 5a7da027c5..c76c9b4d6c 100644
+--- a/crates/horizon-client/src/game/modding/mods/mod.rs
++++ b/crates/horizon-client/src/game/modding/mods/mod.rs
+@@ -747,7 +747,7 @@ pub(super) fn content_overlay(
+     jar_store: &std::path::Path,
+ ) -> horizon_client::Result<ContentOverlay> {
+     use horizon_client::mod_content::{self, ContentMod};
+-    let here = std::env::current_dir().unwrap_or_default();
++    let here = crate::game_dir().unwrap_or_default();
+     let original_base = root.to_owned();
+ 
+     let requirements = collect_jar_requirements(
+diff --git a/crates/horizon-client/src/game/modding/native_config_files.rs b/crates/horizon-client/src/game/modding/native_config_files.rs
+index 79532a85cb..76e9a94257 100644
+--- a/crates/horizon-client/src/game/modding/native_config_files.rs
++++ b/crates/horizon-client/src/game/modding/native_config_files.rs
+@@ -517,7 +517,7 @@ mod tests {
+             });
+         });
+         assert_eq!(*heard(), ["loading count = 0", "reloading count = 1"]);
+-        let config = std::env::current_dir().unwrap().join("config");
++        let config = crate::game_dir().unwrap().join("config");
+         assert_eq!(fs::read(config.join("proof/state.bin")).unwrap(), [1, 2, 3]);
+         assert!(!config.join("other").exists());
+         // Outside the mod's hooks the service is no one's.
+diff --git a/crates/horizon-client/src/game/modding/native_entity_refs.rs b/crates/horizon-client/src/game/modding/native_entity_refs.rs
+index cf587c19fd..1fca1a89c0 100644
+--- a/crates/horizon-client/src/game/modding/native_entity_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_entity_refs.rs
+@@ -3038,7 +3038,7 @@ pub(super) mod tests {
+             let replacement = game.fake_player(level, 1234, "machine").unwrap();
+             assert_ne!(made, replacement);
+             let saved_root = game.world_root.clone();
+-            let scratch = std::env::current_dir()
++            let scratch = crate::game_dir()
+                 .unwrap()
+                 .join("target/fake-player-save-test");
+             let _ = std::fs::remove_dir_all(&scratch);
+@@ -3465,7 +3465,7 @@ pub(super) mod tests {
+             game.enter_command_level(super::super::Dim::Overworld)
+                 .unwrap();
+             let saved_root = game.world_root.clone();
+-            let scratch = std::env::current_dir()
++            let scratch = crate::game_dir()
+                 .unwrap()
+                 .join("target/fake-login-save-test");
+             let _ = std::fs::remove_dir_all(&scratch);
+diff --git a/crates/horizon-client/src/game/modding/payload_transport/tests.rs b/crates/horizon-client/src/game/modding/payload_transport/tests.rs
+index dd2c59753e..208c6188c9 100644
+--- a/crates/horizon-client/src/game/modding/payload_transport/tests.rs
++++ b/crates/horizon-client/src/game/modding/payload_transport/tests.rs
+@@ -410,7 +410,7 @@ fn integrated_memory_delivers_registered_raw_payload_and_reply() {
+                 true,
+                 Some(&options),
+                 horizon_client::save::SessionLock::acquire(
+-                    &std::env::current_dir()
++                    &crate::game_dir()
+                         .unwrap()
+                         .join("saves")
+                         .join("raw_transport"),
+diff --git a/crates/horizon-client/src/game/native_hooks/runtime_environment/tests.rs b/crates/horizon-client/src/game/native_hooks/runtime_environment/tests.rs
+index b36f3dfe9c..4403f35791 100644
+--- a/crates/horizon-client/src/game/native_hooks/runtime_environment/tests.rs
++++ b/crates/horizon-client/src/game/native_hooks/runtime_environment/tests.rs
+@@ -191,7 +191,7 @@ fn run(wasm: bool) {
+     if case.ends_with("operand") {
+         args.extend(["--world".to_owned(), "--game-tests".to_owned()]);
+     }
+-    let cwd = std::env::current_dir().unwrap();
++    let cwd = crate::game_dir().unwrap();
+     let launch = LaunchArguments::parse(args.into_iter(), &cwd, &cwd, None).unwrap();
+     let options = Options::from_launch(launch.clone()).unwrap().unwrap();
+     if case.ends_with("operand") {
+@@ -316,7 +316,7 @@ fn run(wasm: bool) {
+ 
+ #[test]
+ fn normal_options_preserve_dedicated_flag_valued_operands() {
+-    let cwd = std::env::current_dir().unwrap();
++    let cwd = crate::game_dir().unwrap();
+     for option in ["world", "universe", "port", "serverId", "pidFile"] {
+         let tail = vec![format!("--{option}"), "--game-tests".to_owned()];
+         let launch = LaunchArguments::parse(
+diff --git a/crates/horizon-client/src/game/network/friends.rs b/crates/horizon-client/src/game/network/friends.rs
+index b2898e54bd..807130c3b6 100644
+--- a/crates/horizon-client/src/game/network/friends.rs
++++ b/crates/horizon-client/src/game/network/friends.rs
+@@ -44,7 +44,7 @@ fn stun_servers() -> Vec<String> {
+     if std::env::var_os("HORIZON_STUN_SERVERS").is_some() {
+         return stun::servers_from_env();
+     }
+-    let dir = std::env::current_dir().unwrap_or_default();
++    let dir = crate::game_dir().unwrap_or_default();
+     match horizon_client::ui_theme::preference(&dir, "friendsStun") {
+         Some(list) => stun::parse_servers(&list),
+         None => stun::servers_from_env(),
+diff --git a/crates/horizon-client/src/game/network/lan/mod.rs b/crates/horizon-client/src/game/network/lan/mod.rs
+index b346d23898..99c5336c61 100644
+--- a/crates/horizon-client/src/game/network/lan/mod.rs
++++ b/crates/horizon-client/src/game/network/lan/mod.rs
+@@ -5768,7 +5768,7 @@ mod connected_statistics_save_tests {
+         game.options.execution_role = ExecutionRole::DedicatedServer;
+         // The command's dedicated-only guard also checks the launch mode.
+         game.options.dedicated = Some(Vec::new());
+-        let dir = std::env::current_dir().unwrap().join(if stale {
++        let dir = crate::game_dir().unwrap().join(if stale {
+             "stats-stale"
+         } else {
+             "stats-missing"
+@@ -5875,7 +5875,7 @@ mod connected_statistics_save_exclusion_tests {
+         let mut resources = None;
+         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+         let _rx = super::world_spawn_sync_tests::host_for(&mut game);
+-        game.world_root = std::env::current_dir().unwrap().join("stats-excluded");
++        game.world_root = crate::game_dir().unwrap().join("stats-excluded");
+         std::fs::create_dir_all(&game.world_root).unwrap();
+         let path = super::super::stats::player_json(&game.world_root, "stats", [0, 0, 0, 1]);
+         let mut host = game.lan.take().unwrap();
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+index b6bed9480d..428ab557e4 100644
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -1106,7 +1106,7 @@ impl Game<'_> {
+                 }
+                 None => {
+                     let mut title = self
+-                        .new_title(std::env::current_dir()?.join("saves"))
++                        .new_title(crate::game_dir()?.join("saves"))
+                         .with_user(|| self.options.player_name());
+                     title.skip_multiplayer_warning = skip;
+                     title.failed(error);
+@@ -1794,7 +1794,7 @@ impl Game<'_> {
+         if let Some(r) = self.renderer.as_mut() {
+             r.clear_sections(self.world.layout());
+         }
+-        let saves = std::env::current_dir()?.join("saves");
++        let saves = crate::game_dir()?.join("saves");
+         let mut title = self
+             .new_title(saves.clone())
+             .with_user(|| self.options.player_name());
+@@ -2746,7 +2746,7 @@ impl Game<'_> {
+         if self.integrated.is_some() {
+             return;
+         }
+-        if let Ok(dir) = std::env::current_dir() {
++        if let Ok(dir) = crate::game_dir() {
+             horizon_client::multiplayer::save_server_icon(
+                 &dir.join("saves"),
+                 &r.session.address,
+diff --git a/crates/horizon-client/src/game/runtime/agent_settings.rs b/crates/horizon-client/src/game/runtime/agent_settings.rs
+index a7c3224ca9..d038979c3a 100644
+--- a/crates/horizon-client/src/game/runtime/agent_settings.rs
++++ b/crates/horizon-client/src/game/runtime/agent_settings.rs
+@@ -19,6 +19,14 @@ impl Game<'_> {
+     /// At startup: open the socket if the game was started for an agent or Agent Control is on.
+     pub(super) fn start_agent_control(&mut self) -> Result<()> {
+         self.agent_control_on = self.settings.extras.agent_control;
++        if self.options.windcrafter_host {
++            if self.options.control.is_some() {
++                return Err("--windcrafter-host cannot also open a control socket".into());
++            }
++            self.control = Some(control::Server::embedded());
++            log::info!("Horizon: native WindCrafter in-process bridge ready");
++            return Ok(());
++        }
+         if self.options.benchmark.is_some() && self.options.control.is_none() {
+             return Ok(());
+         }
+diff --git a/crates/horizon-client/src/game/runtime/blockctl.rs b/crates/horizon-client/src/game/runtime/blockctl.rs
+index 92089f3933..1c92fff171 100644
+--- a/crates/horizon-client/src/game/runtime/blockctl.rs
++++ b/crates/horizon-client/src/game/runtime/blockctl.rs
+@@ -1,5 +1,5 @@
+ //! Control-socket block commands for scripted tests: `setblock`, `fill`,
+-//! `getblock` and `container` (list or put items in a block entity).
++//! `getblock(s)` and `container` (list or put items in a block entity).
+ use super::Game;
+ use horizon_client::{Result, items::ItemStack};
+ use horizon_world::{chunk::BlockState, registry::BlockStateId};
+@@ -10,6 +10,7 @@ pub(super) const HELP: &[&str] = &[
+     "setblock X Y Z BLOCK[props]    set a block with neighbour updates",
+     "fill X1 Y1 Z1 X2 Y2 Z2 BLOCK   set a box of blocks",
+     "getblock X Y Z                 block state at a position",
++    "getblocks X Y Z                block states at a position and its six neighbours",
+     "container X Y Z [ITEM COUNT]   list a container, or add items to it",
+ ];
+ 
+@@ -65,7 +66,7 @@ impl Game<'_> {
+     pub(super) fn block_command(&mut self, words: &[&str]) -> Result<Option<Value>> {
+         let ours = matches!(
+             words.first(),
+-            Some(&("setblock" | "fill" | "getblock" | "container"))
++            Some(&("setblock" | "fill" | "getblock" | "getblocks" | "container"))
+         );
+         // Single player on its server thread: the world is the server's, so
+         // the command runs there, in the owner's level, and the client hears
+@@ -130,6 +131,15 @@ impl Game<'_> {
+                     json!({ "block": self.state_text(self.world.block(pos[0], pos[1], pos[2])) }),
+                 ))
+             }
++            "getblocks" => {
++                let center = [int(1)?, int(2)?, int(3)?];
++                let offsets = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
++                let blocks: Vec<Value> = offsets.iter().map(|offset| {
++                    let pos = [center[0] + offset[0], center[1] + offset[1], center[2] + offset[2]];
++                    json!({ "pos": pos, "block": self.state_text(self.world.block(pos[0], pos[1], pos[2])) })
++                }).collect();
++                Ok(Some(json!({ "blocks": blocks })))
++            }
+             "container" => {
+                 let key = (int(1)?, int(2)?, int(3)?);
+                 if let Some(item) = words.get(4) {
+diff --git a/crates/horizon-client/src/game/runtime/control.rs b/crates/horizon-client/src/game/runtime/control.rs
+index 6fd0f06ae9..165f7e75a3 100644
+--- a/crates/horizon-client/src/game/runtime/control.rs
++++ b/crates/horizon-client/src/game/runtime/control.rs
+@@ -291,6 +291,15 @@ impl Game<'_> {
+         request: horizon_client::control::Request,
+         event_loop: &dyn EventLoopCtl,
+     ) {
++        if let Some(pose) = request.host_pose {
++            let result = self.apply_host_pose(pose);
++            let reply = match result {
++                Ok(()) => serde_json::json!({ "ok": true, "sequence": pose.sequence }),
++                Err(error) => serde_json::json!({ "error": error.to_string() }),
++            };
++            let _ = request.reply.send(reply.to_string());
++            return;
++        }
+         let reply = match self.control_command(&request.line, &request.reply, event_loop) {
+             Ok(Some(value)) => value,
+             // Deferred: the command keeps its own reply channel.
+@@ -300,6 +309,47 @@ impl Game<'_> {
+         let _ = request.reply.send(reply.to_string());
+     }
+ 
++    fn apply_host_pose(&mut self, pose: horizon_client::control::HostPose) -> Result<()> {
++        if pose.sequence <= self.host_pose_sequence {
++            return Err(format!(
++                "stale host pose sequence {} (last {})",
++                pose.sequence, self.host_pose_sequence
++            )
++            .into());
++        }
++        if !pose.position.iter().all(|coordinate| coordinate.is_finite())
++            || !pose.yaw.is_finite()
++            || !pose.pitch.is_finite()
++        {
++            return Err("host pose contains a non-finite coordinate or angle".into());
++        }
++        let host_aim = if let Some(ray) = pose.view_ray {
++            if !ray.origin.iter().all(|coordinate| coordinate.is_finite())
++                || !ray.direction.iter().all(|coordinate| coordinate.is_finite())
++            {
++                return Err("host view ray contains a non-finite coordinate".into());
++            }
++            let length = ray.direction.iter().map(|v| v * v).sum::<f64>().sqrt();
++            if !length.is_finite() || length < 1.0e-8 {
++                return Err("host view ray direction is zero".into());
++            }
++            Some((ray.origin, ray.direction.map(|v| v / length)))
++        } else {
++            None
++        };
++        let to = Vec3::new(pose.position[0], pose.position[1], pose.position[2]);
++        let player = self.player.as_mut().ok_or("no Horizon player yet")?;
++        player.position = to;
++        player.velocity = Vec3::new(0.0, 0.0, 0.0);
++        player.fall_distance = 0.0;
++        self.previous_position = to;
++        self.yaw = pose.yaw;
++        self.pitch = pose.pitch.clamp(-90.0, 90.0);
++        self.host_aim = host_aim;
++        self.host_pose_sequence = pose.sequence;
++        Ok(())
++    }
++
+     /// Text typed at the open screen's text box by the control socket's
+     /// `type`: its `\b` is a backspace sentinel for the boxes that have always
+     /// taken one, not the characters `\` and `b`. `Err` when no text box of
+diff --git a/crates/horizon-client/src/game/runtime/launch_api.rs b/crates/horizon-client/src/game/runtime/launch_api.rs
+index a43cc75013..d0c0a8cfcc 100644
+--- a/crates/horizon-client/src/game/runtime/launch_api.rs
++++ b/crates/horizon-client/src/game/runtime/launch_api.rs
+@@ -266,7 +266,7 @@ mod tests {
+             .unwrap()
+             .unwrap();
+         assert!(o.fullscreen && o.session_stdin);
+-        assert_eq!(o.game_dir, Some(std::env::current_dir().unwrap().join("g")));
++        assert_eq!(o.game_dir, Some(crate::game_dir().unwrap().join("g")));
+         assert!(parse(&["--launch-api"]).unwrap().is_none());
+         assert!(parse(&["--no-such-option"]).is_err());
+     }
+diff --git a/crates/horizon-client/src/game/runtime/launch_options.rs b/crates/horizon-client/src/game/runtime/launch_options.rs
+index abbe1dab99..30993ad210 100644
+--- a/crates/horizon-client/src/game/runtime/launch_options.rs
++++ b/crates/horizon-client/src/game/runtime/launch_options.rs
+@@ -37,6 +37,8 @@ pub(crate) struct Options {
+     pub(super) no_pause: bool,
+     /// Control socket path (`--control`), for `horizon-ctl`.
+     pub(super) control: Option<PathBuf>,
++    /// Process-local native host bridge; it never opens a socket.
++    pub(super) windcrafter_host: bool,
+     /// `HORIZON_SPIKES=MS`: the slow ring's threshold, with spans on every thread; nothing is logged.
+     pub(super) spikes: Option<f32>,
+     /// Render into a texture instead of the window (`--offscreen`), so a
+@@ -98,7 +100,7 @@ impl Options {
+     /// next to options.txt (created on first use).
+     pub(super) fn player_name(&self) -> String {
+         self.player_name.clone().unwrap_or_else(|| {
+-            std::env::current_dir().map_or_else(
++            crate::game_dir().map_or_else(
+                 |_| horizon_client::offline_name::generate(0),
+                 |_| {
+                     horizon_client::offline_name::load_or_create(
+@@ -146,13 +148,19 @@ impl Options {
+         }
+         if let Some(dir) = o.game_dir.take() {
+             std::fs::create_dir_all(&dir)
+-                .and_then(|()| std::env::set_current_dir(&dir))
+                 .map_err(|e| format!("game folder {}: {e}", dir.display()))?;
++            if o.windcrafter_host {
++                crate::set_embedded_game_dir(dir.clone())
++                    .map_err(|e| format!("game folder {}: {e}", dir.display()))?;
++            } else {
++                std::env::set_current_dir(&dir)
++                    .map_err(|e| format!("game folder {}: {e}", dir.display()))?;
++            }
+         }
+         // Vanilla's quick play (Main, QuickPlay.joinSingleplayerWorld): only a
+         // world that exists opens; else the title screen. --world also creates one.
+         if let Some(world) = o.quick_play.take() {
+-            if std::env::current_dir()?
++            if crate::game_dir()?
+                 .join("saves")
+                 .join(&world)
+                 .join("level.dat")
+@@ -176,7 +184,7 @@ impl Options {
+     pub(super) fn parse(args: impl Iterator<Item = String>) -> Result<Option<Self>> {
+         Self::from_launch(LaunchArguments::parse(
+             args,
+-            &std::env::current_dir()?,
++            &crate::game_dir()?,
+             &horizon_client::logging::game_home(),
+             std::env::var_os("HORIZON_HOME").as_deref(),
+         )?)
+@@ -192,7 +200,7 @@ impl Options {
+         // Linux, the game files a start downloaded live in the game's home (`import::home`). A desktop
+         // without them gives the answer it has always given.
+         let sandbox = if cfg!(any(target_os = "ios", target_os = "android")) {
+-            std::env::current_dir().ok()
++            crate::game_dir().ok()
+         } else if cfg!(target_os = "linux") {
+             Some(horizon_client::import::home())
+         } else {
+@@ -226,6 +234,7 @@ impl Options {
+             dimension: None,
+             no_pause: false,
+             control: None,
++            windcrafter_host: false,
+             offscreen: false,
+             resources_given: false,
+             headless: false,
+@@ -284,6 +293,11 @@ impl Options {
+                         o.offscreen = true;
+                     }
+                     "--control" => o.control = Some(horizon_client::control::default_path()),
++                    "--windcrafter-host" => {
++                        o.windcrafter_host = true;
++                        o.headless = true;
++                        o.offscreen = true;
++                    }
+                     // Single player always runs on its server thread: a launcher's saved arguments
+                     // may still name the old switches.
+                     "--server-thread" | "--game-tests" => {}
+diff --git a/crates/horizon-client/src/game/runtime/launcher.rs b/crates/horizon-client/src/game/runtime/launcher.rs
+index 8cbbaf7964..d220f2204b 100644
+--- a/crates/horizon-client/src/game/runtime/launcher.rs
++++ b/crates/horizon-client/src/game/runtime/launcher.rs
+@@ -363,7 +363,14 @@ impl Game<'_> {
+                 _ => {
+                     let (reply, answers) = mpsc::channel();
+                     let line = request.line.clone();
+-                    self.answer(horizon_client::control::Request { line, reply }, event_loop);
++                    self.answer(
++                        horizon_client::control::Request {
++                            line,
++                            reply,
++                            host_pose: None,
++                        },
++                        event_loop,
++                    );
+                     PENDING.with_borrow_mut(|p| p.push((Waiting::Control(answers), request)));
+                 }
+             }
+@@ -412,7 +419,7 @@ fn world_files(request: horizon_ios_launcher::Request) -> Option<horizon_ios_lau
+         request.answer(r#"{"error":"launcher-world {\"action\", \"folder\"}"}"#);
+         return None;
+     };
+-    let saves = std::env::current_dir().unwrap_or_default().join("saves");
++    let saves = crate::game_dir().unwrap_or_default().join("saves");
+     let folder = folder.to_owned();
+     match action {
+         "open" => return Some(request),
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+index 83c1100fd9..f511b306db 100644
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -335,7 +335,7 @@ impl Loading {
+             self.started = Instant::now();
+             horizon_hooks::engine::started(&horizon_hooks::Started::new(
+                 &horizon_client::telemetry::version(),
+-                &std::env::current_dir().unwrap_or_default(),
++                &crate::game_dir().unwrap_or_default(),
+             ));
+             let result = startup_menu::spawn_loader(
+                 self.options.as_ref().unwrap(),
+@@ -840,7 +840,7 @@ impl App {
+                     if let Some(loader) = game.rest_loader.take() {
+                         let _ = loader.finish();
+                     }
+-                    let collection_home = std::env::current_dir().ok();
++                    let collection_home = crate::game_dir().ok();
+                     let mut options = game.options.clone();
+                     let root = game.vanilla_root();
+                     options.resources = root.clone();
+@@ -931,7 +931,7 @@ impl App {
+                         ));
+                         return;
+                     }
+-                    let collection_home = std::env::current_dir().ok();
++                    let collection_home = crate::game_dir().ok();
+                     let Some(mut options) = loading.options.clone() else {
+                         event_loop.exit();
+                         return;
+diff --git a/crates/horizon-client/src/game/runtime/loading_window.rs b/crates/horizon-client/src/game/runtime/loading_window.rs
+index 66eabfe6f3..f4964dfbaa 100644
+--- a/crates/horizon-client/src/game/runtime/loading_window.rs
++++ b/crates/horizon-client/src/game/runtime/loading_window.rs
+@@ -364,7 +364,7 @@ pub(super) fn start_game<'a>(
+                 vsync: false,
+                 fps_cap: None,
+                 offscreen: game.options.offscreen,
+-                game_dir: std::env::current_dir()?,
++                game_dir: crate::game_dir()?,
+                 set: game.options.benchmark_set.clone(),
+                 profile: game.options.benchmark_profile,
+             },
+@@ -442,7 +442,7 @@ pub(super) fn start_game<'a>(
+                     game.settings.simulation_distance = 2;
+                 }
+                 // Headless, but with the same server and memory connection as play.
+-                let game_dir = std::env::current_dir()?;
++                let game_dir = crate::game_dir()?;
+                 let world = game_dir.join("saves").join(&folder);
+                 let session_lock = horizon_client::save::SessionLock::acquire_validated(
+                     &world,
+@@ -459,7 +459,7 @@ pub(super) fn start_game<'a>(
+                 // Start after the window is handed over, so --world uses the
+                 // same responsive initialization path as the title screen.
+                 let title = game
+-                    .new_title(std::env::current_dir()?.join("saves"))
++                    .new_title(crate::game_dir()?.join("saves"))
+                     .with_user(|| game.options.player_name());
+                 game.show_title(title);
+                 game.pending_entry = Some(PendingWorldEntry::Local {
+@@ -476,7 +476,7 @@ pub(super) fn start_game<'a>(
+         None if handoff => {}
+         None => {
+             let mut title = game
+-                .new_title(std::env::current_dir()?.join("saves"))
++                .new_title(crate::game_dir()?.join("saves"))
+                 .with_user(|| game.options.player_name());
+             title.last_server = game.settings.file.string("lastServer");
+             title.skip_multiplayer_warning = game.settings.file.bool("skipMultiplayerWarning");
+diff --git a/crates/horizon-client/src/game/runtime/repro.rs b/crates/horizon-client/src/game/runtime/repro.rs
+index c7bff453e8..a1f70b4dc9 100644
+--- a/crates/horizon-client/src/game/runtime/repro.rs
++++ b/crates/horizon-client/src/game/runtime/repro.rs
+@@ -198,7 +198,7 @@ fn bundles_dir() -> PathBuf {
+     home().join("repro")
+ }
+ fn saves_dir() -> PathBuf {
+-    std::env::current_dir()
++    crate::game_dir()
+         .map(|dir| dir.join("saves"))
+         .unwrap_or_else(|_| PathBuf::from("saves"))
+ }
+diff --git a/crates/horizon-client/src/game/runtime/saves_control.rs b/crates/horizon-client/src/game/runtime/saves_control.rs
+index 85985daf15..699a71f5d9 100644
+--- a/crates/horizon-client/src/game/runtime/saves_control.rs
++++ b/crates/horizon-client/src/game/runtime/saves_control.rs
+@@ -109,7 +109,7 @@ fn server_remove_index(argument: &str, list: &[ServerEntry]) -> Result<usize> {
+ }
+ 
+ fn saves() -> Result<PathBuf> {
+-    Ok(std::env::current_dir()?.join("saves"))
++    Ok(crate::game_dir()?.join("saves"))
+ }
+ 
+ /// The commands that read and write files and need no game: the worlds, the server list and status pings. The
+diff --git a/crates/horizon-client/src/game/runtime/split/players.rs b/crates/horizon-client/src/game/runtime/split/players.rs
+index f0374db466..5401df682d 100644
+--- a/crates/horizon-client/src/game/runtime/split/players.rs
++++ b/crates/horizon-client/src/game/runtime/split/players.rs
+@@ -152,7 +152,7 @@ impl Split<'_> {
+ 
+     /// The splitscreen folder in the game folder: `profiles/<name>/` holds each profile.
+     fn folder() -> Result<PathBuf> {
+-        Ok(std::env::current_dir()?.join("splitscreen"))
++        Ok(crate::game_dir()?.join("splitscreen"))
+     }
+ 
+     /// Add a player driven by `pad`: it picks a profile first, unless `name` is given (tests).
+diff --git a/crates/horizon-client/src/game/runtime/ui_control.rs b/crates/horizon-client/src/game/runtime/ui_control.rs
+index 4692be9452..efaf9435a8 100644
+--- a/crates/horizon-client/src/game/runtime/ui_control.rs
++++ b/crates/horizon-client/src/game/runtime/ui_control.rs
+@@ -142,6 +142,7 @@ impl Game<'_> {
+             self.ui_wait.waiting.push(Request {
+                 line: line.to_owned(),
+                 reply: reply.clone(),
++                host_pose: None,
+             });
+             return Ok(Handled::Deferred);
+         }
+diff --git a/crates/horizon-client/src/game/world/container_loot/tests.rs b/crates/horizon-client/src/game/world/container_loot/tests.rs
+index 85cd1f81ad..6c2a11263a 100644
+--- a/crates/horizon-client/src/game/world/container_loot/tests.rs
++++ b/crates/horizon-client/src/game/world/container_loot/tests.rs
+@@ -612,7 +612,7 @@ fn structure_capture_disk_round_trip_keeps_pending_loot() {
+         place(g, POS, TABLE, 37);
+         let original = pending_bytes(g, POS);
+         // fresh() supplies a unique scratch working directory for this world.
+-        g.world_root = std::env::current_dir().unwrap().join("world");
++        g.world_root = crate::game_dir().unwrap().join("world");
+         assert!(g.save_structure_area(
+             "test:pending",
+             [8, 64, 8],
+diff --git a/crates/horizon-client/src/game/world/integrated.rs b/crates/horizon-client/src/game/world/integrated.rs
+index 8d3c591848..ab5ebb15dd 100644
+--- a/crates/horizon-client/src/game/world/integrated.rs
++++ b/crates/horizon-client/src/game/world/integrated.rs
+@@ -653,7 +653,7 @@ impl Game<'_> {
+         // The window plays against the world's own biome table (its chunks
+         // carry the packs' ids past the built-in list, `set_registries`
+         // names them through it), as the server thread's copy does.
+-        let world = std::env::current_dir()?.join("saves").join(folder);
++        let world = crate::game_dir()?.join("saves").join(folder);
+         let enabled_features = horizon_client::save::Level::read(&world)
+             .map(|l| l.enabled_features)
+             .unwrap_or_default();
+@@ -795,7 +795,7 @@ impl Game<'_> {
+         // IntegratedServer.getWorldScreenshotFile: the client grabs the frame
+         // the Select World list shows, and needs the save folder for it.
+         self.world_icon = Some(WorldIcon {
+-            path: std::env::current_dir()?
++            path: crate::game_dir()?
+                 .join("saves")
+                 .join(&folder)
+                 .join("icon.png"),
+@@ -1067,7 +1067,7 @@ impl Game<'_> {
+         opening: Opening,
+     ) -> Result<()> {
+         // The mods' server configs, read before the server starts.
+-        if let Ok(dir) = std::env::current_dir() {
++        if let Ok(dir) = crate::game_dir() {
+             self.native_configs_server_start(&dir.join("saves").join(&launch.folder), false);
+         }
+         let prepared = self.prepare_early_game_rules(opening.world?)?;
+diff --git a/crates/horizon-client/src/game/world/packs/mod.rs b/crates/horizon-client/src/game/world/packs/mod.rs
+index 30372a1b73..16c69d891e 100644
+--- a/crates/horizon-client/src/game/world/packs/mod.rs
++++ b/crates/horizon-client/src/game/world/packs/mod.rs
+@@ -24,12 +24,12 @@ use std::{
+ 
+ /// Where overlay roots are built (beside options.txt).
+ pub fn cache_dir() -> PathBuf {
+-    std::env::current_dir()
++    crate::game_dir()
+         .unwrap_or_default()
+         .join(".horizon-cache/resourcepacks")
+ }
+ pub fn packs_dir() -> PathBuf {
+-    std::env::current_dir()
++    crate::game_dir()
+         .unwrap_or_default()
+         .join("resourcepacks")
+ }
+@@ -1180,7 +1180,7 @@ mod tests {
+             ..Default::default()
+         };
+         let enabled = ["reload_boundary".to_owned()].into();
+-        sources.select(&std::env::current_dir().unwrap(), &enabled);
++        sources.select(&crate::game_dir().unwrap(), &enabled);
+         let generation = Arc::new(AtomicUsize::new(0));
+         with_mods(
+             vec![ModEntry::new(
+@@ -1287,7 +1287,7 @@ mod tests {
+             dev: vec![mod_dir],
+             ..Default::default()
+         };
+-        sources.select(&std::env::current_dir().unwrap(), &Default::default());
++        sources.select(&crate::game_dir().unwrap(), &Default::default());
+         let without_pack = startup_root(&vanilla, &[], &[], &sources).unwrap();
+         assert_eq!(without_pack.source().read(asset).unwrap(), b"mod");
+         let pack = packs::folder(&dir.join("packs"), packs::RESOURCE_FORMAT);
+diff --git a/crates/horizon-client/src/game/world/persist.rs b/crates/horizon-client/src/game/world/persist.rs
+index 01330f7572..ceca9db252 100644
+--- a/crates/horizon-client/src/game/world/persist.rs
++++ b/crates/horizon-client/src/game/world/persist.rs
+@@ -2486,7 +2486,7 @@ mod interaction_saved_defaults_tests {
+         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+         crate::game::native_entity_refs::tests::with_game_at(root.clone(), |game| {
+             game.options.resources = root.clone();
+-            game.options.game_dir = Some(std::env::current_dir().unwrap().join("game"));
++            game.options.game_dir = Some(crate::game_dir().unwrap().join("game"));
+             game.options.execution_role =
+                 crate::game::execution_role::ExecutionRole::IntegratedServer;
+ 
+@@ -4742,7 +4742,7 @@ mod camel_pose_saved_tests {
+         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+         crate::game::native_entity_refs::tests::with_game_at(root.clone(), |game| {
+             game.options.resources = root.clone();
+-            game.options.game_dir = Some(std::env::current_dir().unwrap().join("game"));
++            game.options.game_dir = Some(crate::game_dir().unwrap().join("game"));
+             game.options.execution_role =
+                 crate::game::execution_role::ExecutionRole::IntegratedServer;
+ 
+diff --git a/crates/horizon-client/src/game/world/server_packs.rs b/crates/horizon-client/src/game/world/server_packs.rs
+index 6761ab84ce..1d773fc77d 100644
+--- a/crates/horizon-client/src/game/world/server_packs.rs
++++ b/crates/horizon-client/src/game/world/server_packs.rs
+@@ -224,7 +224,7 @@ fn human_readable(bytes: u64) -> String {
+ }
+ 
+ pub(super) fn saves() -> PathBuf {
+-    std::env::current_dir().unwrap_or_default().join("saves")
++    crate::game_dir().unwrap_or_default().join("saves")
+ }
+ 
+ /// `WorldOpenFlows.WORLD_PACK_ID`: the id of a world's own resource pack.
+@@ -452,7 +452,7 @@ impl Game<'_> {
+     fn start_pack_downloads(&mut self, requests: Vec<horizon_client::server_packs::Request>) {
+         let state = &mut self.server_packs;
+         if state.queue.is_none() {
+-            let dir = std::env::current_dir()
++            let dir = crate::game_dir()
+                 .unwrap_or_default()
+                 .join("downloads");
+             match download::Queue::open(dir) {
+diff --git a/crates/horizon-client/src/game/world/world_entry.rs b/crates/horizon-client/src/game/world/world_entry.rs
+index 9baed8c9ef..1d15cfd0c5 100644
+--- a/crates/horizon-client/src/game/world/world_entry.rs
++++ b/crates/horizon-client/src/game/world/world_entry.rs
+@@ -19,7 +19,7 @@ impl Game<'_> {
+         self.perf.world_opening();
+         if self.title.is_none() {
+             let title = self
+-                .new_title(std::env::current_dir()?.join("saves"))
++                .new_title(crate::game_dir()?.join("saves"))
+                 .with_user(|| self.options.player_name());
+             self.show_title(title);
+         }
+diff --git a/crates/horizon-client/src/game/world/world_loading.rs b/crates/horizon-client/src/game/world/world_loading.rs
+index ddf4e1a02a..02ea343450 100644
+--- a/crates/horizon-client/src/game/world/world_loading.rs
++++ b/crates/horizon-client/src/game/world/world_loading.rs
+@@ -64,8 +64,8 @@ impl WorldRequest {
+         rule_registry: Arc<horizon_client::gamerules::RuleRegistry>,
+     ) -> Result<Self> {
+         Ok(Self {
+-            save_root: std::env::current_dir()?.join("saves").join(folder),
+-            allowlist: std::env::current_dir()?.join("saves/allowed_symlinks.txt"),
++            save_root: crate::game_dir()?.join("saves").join(folder),
++            allowlist: crate::game_dir()?.join("saves/allowed_symlinks.txt"),
+             session_lock: None,
+             folder: folder.to_owned(),
+             name: name.map(str::to_owned),
+@@ -553,7 +553,7 @@ pub(super) fn preload_launch_world(
+     if !matches!(*preload, Preload::Idle) {
+         return;
+     }
+-    let Ok(dir) = std::env::current_dir() else {
++    let Ok(dir) = crate::game_dir() else {
+         return;
+     };
+     let world_root = dir.join("saves").join(folder);
+@@ -1543,14 +1543,14 @@ mod tests {
+             ..Default::default()
+         };
+         assert!(create.rules.set("example:enabled", Value::Bool(false)));
+-        let dir = std::env::current_dir()
++        let dir = crate::game_dir()
+             .unwrap()
+             .join("target")
+             .join(format!("creation-rules-{}", std::process::id()));
+         let _ = std::fs::remove_dir_all(&dir);
+         with_game(|game| {
+             let request = WorldRequest {
+-                allowlist: std::env::current_dir()
++                allowlist: crate::game_dir()
+                     .unwrap()
+                     .join("saves/allowed_symlinks.txt"),
+                 session_lock: None,
+@@ -1717,7 +1717,7 @@ mod tests {
+                 assert_eq!(event.resolved[0].resolver, "mismatch_test");
+             }
+         }
+-        let dir = std::env::current_dir()
++        let dir = crate::game_dir()
+             .unwrap()
+             .join("target")
+             .join(format!("mod-mismatch-{}", std::process::id()));
+@@ -1993,7 +1993,7 @@ mod tests {
+                 || {
+                     with_game_role(root.clone(), role, |game| {
+                         let request = WorldRequest {
+-                            allowlist: std::env::current_dir()
++                            allowlist: crate::game_dir()
+                                 .unwrap()
+                                 .join("saves/allowed_symlinks.txt"),
+                             session_lock: None,
+@@ -2067,7 +2067,7 @@ mod unused_feature_startup_tests {
+         options.resources = resources;
+         options.execution_role = execution_role::ExecutionRole::IntegratedServer;
+         for (case, height) in [("valid", 0), ("invalid", -1)] {
+-            let root = std::env::current_dir().unwrap().join(case);
++            let root = crate::game_dir().unwrap().join(case);
+             let pack = root.join("datapacks/h259");
+             std::fs::create_dir_all(pack.join("data/h259/worldgen/feature")).unwrap();
+             std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"description":"H259 unused feature","min_format":[121,0],"max_format":[121,0]}}"#).unwrap();
+@@ -2116,7 +2116,7 @@ mod unused_feature_startup_tests {
+                 horizon_client::save::WorldPreset::Flat
+             );
+             let request = WorldRequest {
+-                allowlist: std::env::current_dir()
++                allowlist: crate::game_dir()
+                     .unwrap()
+                     .join("saves/allowed_symlinks.txt"),
+                 session_lock: None,
+@@ -2177,7 +2177,7 @@ mod unused_feature_preservation_tests {
+         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+         options.resources = resources;
+         options.execution_role = execution_role::ExecutionRole::IntegratedServer;
+-        let root = std::env::current_dir().unwrap().join("preservation");
++        let root = crate::game_dir().unwrap().join("preservation");
+         let pack = root.join("datapacks/h259");
+         let entries = pack.join("data/controls/worldgen/feature");
+         std::fs::create_dir_all(&entries).unwrap();
+@@ -2235,7 +2235,7 @@ mod unused_feature_preservation_tests {
+             .validate_fill_layers(loaded.pack.assets.registry)
+             .unwrap();
+         let request = WorldRequest {
+-            allowlist: std::env::current_dir()
++            allowlist: crate::game_dir()
+                 .unwrap()
+                 .join("saves/allowed_symlinks.txt"),
+             session_lock: None,
+diff --git a/crates/horizon-client/src/game/world/world_session.rs b/crates/horizon-client/src/game/world/world_session.rs
+index 1bf2a58a01..72db310649 100644
+--- a/crates/horizon-client/src/game/world/world_session.rs
++++ b/crates/horizon-client/src/game/world/world_session.rs
+@@ -231,7 +231,7 @@ impl Game<'_> {
+         create: Option<&horizon_client::title::WorldOptions>,
+         world_folder: WorldFolder,
+     ) -> Result<()> {
+-        let game_dir = std::env::current_dir()?;
++        let game_dir = crate::game_dir()?;
+         let world = game_dir.join("saves").join(folder);
+         if world_folder == WorldFolder::Existing {
+             require_saved_world(&world)?;
+diff --git a/crates/horizon-client/src/game/world/world_update.rs b/crates/horizon-client/src/game/world/world_update.rs
+index 844a98d738..66978b6763 100644
+--- a/crates/horizon-client/src/game/world/world_update.rs
++++ b/crates/horizon-client/src/game/world/world_update.rs
+@@ -138,7 +138,7 @@ impl Game<'_> {
+                 None
+             }
+             // No offer from a server: draw what it sent, on this visit and before.
+-            (None, None, Some(remote)) => std::env::current_dir().ok().map(|home| {
++            (None, None, Some(remote)) => crate::game_dir().ok().map(|home| {
+                 use horizon_client::server_terrain as terrain;
+                 let address = &remote.session.address;
+                 let root = home.join("server-terrain");
+diff --git a/crates/horizon-client/src/import.rs b/crates/horizon-client/src/import.rs
+index 97d8b1c56a..ae6bbf5b44 100644
+--- a/crates/horizon-client/src/import.rs
++++ b/crates/horizon-client/src/import.rs
+@@ -285,7 +285,7 @@ pub fn home() -> PathBuf {
+     if cfg!(target_os = "linux") && std::env::var_os("HORIZON_IMPORT_SCREEN").is_none() {
+         return crate::logging::game_home();
+     }
+-    std::env::current_dir().unwrap_or_default()
++    crate::game_dir().unwrap_or_default()
+ }
+ 
+ /// Names a desktop adds to ZIPs that could hide the common wrapper folder.
+diff --git a/crates/horizon-client/src/lib.rs b/crates/horizon-client/src/lib.rs
+index ddefdb045b..7408f788ff 100644
+--- a/crates/horizon-client/src/lib.rs
++++ b/crates/horizon-client/src/lib.rs
+@@ -11,6 +11,7 @@ pub use horizon_client_lib::*;
+ #[doc(hidden)]
+ pub mod entry;
+ 
++
+ // The game's allocator lives in the library, not the executable: the prebuilt game (arismoko/horizon#589) is this crate as a
+ // dylib, and the allocator must be the one its code and the mods' executable share. The Windows and macOS archives
+ // build with `system-allocator`: their loaders bind each library to std's own allocator, which everything then
+diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
+index 58ced5bfe8..297ccc0533 100644
+--- a/crates/horizon-client/src/net.rs
++++ b/crates/horizon-client/src/net.rs
+@@ -833,14 +833,14 @@ pub fn shown_address(address: &str) -> String {
+ /// The relay the player set (`friendsRelay` in horizon.txt, beside
+ /// options.txt), else the resolver's (`HORIZON_RELAY_URL`). None by default.
+ pub fn friends_relay_setting() -> Option<String> {
+-    let dir = std::env::current_dir().ok()?;
++    let dir = crate::game_dir().ok()?;
+     crate::ui_theme::preference(&dir, "friendsRelay")
+         .filter(|r| !r.is_empty())
+         .or_else(|| horizon_hooks::engine::tunnel().and_then(|r| r.relay_from_env()))
+ }
+ /// Remember the relay typed on Join a friend (empty forgets it).
+ pub fn save_friends_relay(relay: &str) {
+-    if let Ok(dir) = std::env::current_dir() {
++    if let Ok(dir) = crate::game_dir() {
+         crate::ui_theme::set_preference(&dir, "friendsRelay", (!relay.is_empty()).then_some(relay));
+     }
+ }
+diff --git a/crates/horizon-client/src/server_perf/system.rs b/crates/horizon-client/src/server_perf/system.rs
+index 4c3989f401..777006a70d 100644
+--- a/crates/horizon-client/src/server_perf/system.rs
++++ b/crates/horizon-client/src/server_perf/system.rs
+@@ -9,7 +9,7 @@ use super::WorldCounts;
+ /// The disk the game runs from, where its worlds are saved: used and total MiB.
+ pub(super) fn disk_mb() -> Option<(u64, u64)> {
+     const MIB: u64 = 1 << 20;
+-    let dir = std::env::current_dir().ok()?;
++    let dir = crate::game_dir().ok()?;
+     let total = fs4::total_space(&dir).ok()?;
+     let free = fs4::available_space(&dir).ok()?;
+     Some((total.saturating_sub(free) / MIB, total / MIB))
+diff --git a/crates/horizon-client/src/telemetry.rs b/crates/horizon-client/src/telemetry.rs
+index aa14c240e7..6407b1d447 100644
+--- a/crates/horizon-client/src/telemetry.rs
++++ b/crates/horizon-client/src/telemetry.rs
+@@ -75,7 +75,7 @@ pub fn note_display(window: &winit::window::Window) {
+ /// This machine, with the GPU and the screen once the renderer knows them. The drive is the one
+ /// under the game folder (the current folder).
+ pub fn system() -> System {
+-    let home = std::env::current_dir().ok();
++    let home = crate::game_dir().ok();
+     let mut system = System::detect_in(home.as_deref());
+     if let Some(gpu) = crate::gfx::adapter() {
+         system.vram_mb = match gpu.kind.as_str() {
+diff --git a/crates/horizon-client/src/title/create_world.rs b/crates/horizon-client/src/title/create_world.rs
+index 511e3c4605..62893bd74c 100644
+--- a/crates/horizon-client/src/title/create_world.rs
++++ b/crates/horizon-client/src/title/create_world.rs
+@@ -148,7 +148,7 @@ impl WorldOptions {
+     /// A fresh Create New World in the game folder (the working directory): the defaults, with
+     /// the packs this game folder gives every new world.
+     pub(super) fn for_new_world() -> Result<Self, String> {
+-        let seeded = std::env::current_dir()
++        let seeded = crate::game_dir()
+             .map_err(|error| error.to_string())
+             .and_then(|dir| crate::datapack::seed_create_world(&dir))?;
+         let mut options = Self::default();
+diff --git a/crates/horizon-game/Cargo.toml b/crates/horizon-game/Cargo.toml
+index 4fd382d921..5448f53485 100644
+--- a/crates/horizon-game/Cargo.toml
++++ b/crates/horizon-game/Cargo.toml
+@@ -24,10 +24,11 @@ path = "src/main.rs"
+ test = false
+ 
+ [features]
+-default = ["audio", "controllers", "horizon-extras"]
++default = ["audio", "controllers", "horizon-extras", "gles"]
+ audio = ["horizon-client/audio"]
+ controllers = ["horizon-client/controllers"]
+ horizon-extras = ["horizon-client/horizon-extras"]
++gles = ["horizon-client/gles"]
+ testing = ["horizon-client/testing"]
+ friends = ["horizon-client/friends"]
+ rng-trace = ["horizon-client/rng-trace"]
+diff --git a/crates/horizon-game/src/lib.rs b/crates/horizon-game/src/lib.rs
+index 827033f478..b959049023 100644
+--- a/crates/horizon-game/src/lib.rs
++++ b/crates/horizon-game/src/lib.rs
+@@ -28,6 +28,39 @@ pub fn main() {
+     horizon_guest_stack::prepare_main();
+     horizon_mod_host::exit_if_compile_child();
+     let startup = horizon_client::entry::prepare();
++    run(startup);
++}
++
++/// Runs an embedded session with host-supplied arguments and without reading process argv.
++pub fn main_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), String> {
++    horizon_guest_stack::check_current().map_err(str::to_owned)?;
++    let startup = horizon_client::entry::prepare_with_args(args)?;
++    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
++    std::hint::black_box(&horizon_mod_package::holder::CAPABILITY);
++    horizon_mod_host::main_with_runtime(
++        Vec::new(),
++        &[],
++        startup,
++        horizon_mod_package::runtime::Runtime::default(),
++    );
++    Ok(())
++}
++
++/// Start an embedded session on Horizon's required guest stack. The thread is named so hosts can
++/// identify it in diagnostics; unlike the standalone entry this never re-execs the host process.
++pub fn spawn_embedded(
++    args: Vec<std::ffi::OsString>,
++    initialize: impl FnOnce() + Send + 'static,
++) -> std::io::Result<std::thread::JoinHandle<Result<(), String>>> {
++    horizon_guest_stack::builder()
++        .name("Horizon embedded game".into())
++        .spawn(move || {
++            initialize();
++            main_with_args(args)
++        })
++}
++
++fn run(startup: horizon_client::entry::Startup) {
+     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+     std::hint::black_box(&horizon_mod_package::holder::CAPABILITY);
+     horizon_mod_host::main_with(Vec::new(), &[], &[], startup);
+diff --git a/crates/horizon-mod-host/src/lib.rs b/crates/horizon-mod-host/src/lib.rs
+index e2ad9d5afc..e8c6d4f00a 100644
+--- a/crates/horizon-mod-host/src/lib.rs
++++ b/crates/horizon-mod-host/src/lib.rs
+@@ -8,6 +8,7 @@ pub use native_libraries::{GAME_BUILD_ID, RUSTC_VERSION, main};
+ 
+ mod loading;
+ pub use loading::main_with;
++pub use loading::main_with_runtime;
+ 
+ /// Establish main-thread stack capacity before compiler-child handling.
+ pub use horizon_guest_stack::prepare_main as prepare_main_stack;
+diff --git a/crates/horizon-mod-host/src/loading.rs b/crates/horizon-mod-host/src/loading.rs
+index c417d3dc94..dfbaf8fe78 100644
+--- a/crates/horizon-mod-host/src/loading.rs
++++ b/crates/horizon-mod-host/src/loading.rs
+@@ -7,6 +7,31 @@ pub fn main_with(
+     slots: &[crate::SlotListener],
+     built: &'static [mod_api::__private::native::BuiltMod],
+     startup: horizon_client::entry::Startup,
++) {
++    let exe = std::env::current_exe();
++    let native: Result<_, Box<dyn std::error::Error + Send + Sync>> = exe
++        .as_ref()
++        .map_err(|e| e.to_string().into())
++        .and_then(|exe| {
++            horizon_mod_package::runtime::Runtime::load(exe, built).map_err(Into::into)
++        });
++    let native = match native {
++        Ok(native) => native,
++        Err(error) => {
++            eprintln!("Horizon: {error}");
++            std::process::exit(1);
++        }
++    };
++    main_with_runtime(mods, slots, startup, native);
++}
++
++/// Starts an already prepared runtime. Native hosts embedding Horizon pass an empty Runtime so
++/// package discovery never mistakes the host executable for a Horizon executable.
++pub fn main_with_runtime(
++    mods: Vec<mod_api::ModEntry>,
++    slots: &[crate::SlotListener],
++    startup: horizon_client::entry::Startup,
++    native: horizon_mod_package::runtime::Runtime,
+ ) {
+     horizon_engine_slots::install_seal(mod_points::__private::seal)
+         .expect("engine seal provider must be installed once before startup");
+@@ -28,20 +53,6 @@ pub fn main_with(
+         eprintln!("Horizon: {error}");
+         std::process::exit(1);
+     }
+-    let exe = std::env::current_exe();
+-    let native: Result<_, Box<dyn std::error::Error + Send + Sync>> = exe
+-        .as_ref()
+-        .map_err(|e| e.to_string().into())
+-        .and_then(|exe| {
+-            horizon_mod_package::runtime::Runtime::load(exe, built).map_err(Into::into)
+-        });
+-    let native = match native {
+-        Ok(native) => native,
+-        Err(error) => {
+-            eprintln!("Horizon: {error}");
+-            std::process::exit(1);
+-        }
+-    };
+     mod_render::render::install();
+     horizon_client::entry::start(
+         native,
+diff --git a/crates/horizon-mod-package/src/selection/context.rs b/crates/horizon-mod-package/src/selection/context.rs
+index 59cd39d66b..ce24592b99 100644
+--- a/crates/horizon-mod-package/src/selection/context.rs
++++ b/crates/horizon-mod-package/src/selection/context.rs
+@@ -151,6 +151,7 @@ impl LaunchArguments {
+                 | "--offscreen"
+                 | "--headless"
+                 | "--control"
++                | "--windcrafter-host"
+                 | "--server-thread"
+                 | "--in-frame"
+                 | "--no-server-thread"
+diff --git a/crates/horizon-official/Cargo.toml b/crates/horizon-official/Cargo.toml
+index 7ace6dbd74..0a83ed3c12 100644
+--- a/crates/horizon-official/Cargo.toml
++++ b/crates/horizon-official/Cargo.toml
+@@ -32,7 +32,9 @@ winresource = "0.1"
+ workspace = true
+ 
+ [features]
+-default = ["audio", "controllers", "horizon-extras"]
++default = ["audio", "controllers", "horizon-extras", "gles"]
+ audio = ["horizon-game/audio"]
+ controllers = ["horizon-game/controllers"]
+ horizon-extras = ["horizon-game/horizon-extras"]
++gles = ["horizon-game/gles"]
++system-allocator = ["horizon-game/system-allocator"]
+diff --git a/crates/horizon-windcrafter-bridge/Cargo.toml b/crates/horizon-windcrafter-bridge/Cargo.toml
+new file mode 100644
+index 0000000000..a4c3a894f4
+--- /dev/null
++++ b/crates/horizon-windcrafter-bridge/Cargo.toml
+@@ -0,0 +1,23 @@
++[package]
++name = "horizon-windcrafter-bridge"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++rust-version.workspace = true
++description = "In-process native host API for embedding Horizon gameplay"
++
++[lib]
++crate-type = ["staticlib", "rlib"]
++
++[dependencies]
++horizon-game = { path = "../horizon-game", default-features = false, features = ["system-allocator"] }
++horizon-official = { path = "../horizon-official", default-features = false, features = ["system-allocator"] }
++horizon-client = { path = "../horizon-client", default-features = false }
++serde_json = "1.0.151"
++
++[lints]
++workspace = true
++
++[[example]]
++name = "headless_probe"
++path = "examples/headless_probe.rs"
+diff --git a/crates/horizon-windcrafter-bridge/examples/headless_probe.rs b/crates/horizon-windcrafter-bridge/examples/headless_probe.rs
+new file mode 100644
+index 0000000000..aba7c46294
+--- /dev/null
++++ b/crates/horizon-windcrafter-bridge/examples/headless_probe.rs
+@@ -0,0 +1,142 @@
++use horizon_client::control::{self, HostPose, HostRay};
++use serde_json::Value;
++use std::{path::PathBuf, thread, time::{Duration, Instant}};
++
++fn command(control: &control::EmbeddedControl, line: &str) -> Value {
++    let text = control.command(line).unwrap_or_else(|error| panic!("{line}: {error}"));
++    let value: Value = serde_json::from_str(&text).unwrap_or_else(|error| panic!("{line}: {error}: {text}"));
++    assert!(value.get("error").is_none(), "{line}: {value}");
++    value
++}
++
++fn main() {
++    let host_cwd = std::env::current_dir().expect("native host cwd");
++    let mut args = std::env::args_os().skip(1);
++    let resources = PathBuf::from(args.next().expect("resources directory"));
++    let game_dir = PathBuf::from(args.next().expect("isolated game directory"));
++    let home = PathBuf::from(args.next().expect("isolated home directory"));
++    let world = args.next().unwrap_or_else(|| "WindCrafter Bridge Probe".into());
++    let mode = args.next().and_then(|value| value.into_string().ok()).unwrap_or_else(|| "place".into());
++    let verify_cell = if mode == "verify" {
++        Some([
++            args.next().expect("verify x").to_string_lossy().parse::<i32>().expect("integer x"),
++            args.next().expect("verify y").to_string_lossy().parse::<i32>().expect("integer y"),
++            args.next().expect("verify z").to_string_lossy().parse::<i32>().expect("integer z"),
++        ])
++    } else {
++        None
++    };
++    let launch_args = vec![
++        "--resources".into(), resources.into_os_string(),
++        "--game-dir".into(), game_dir.into_os_string(),
++        "--home".into(), home.into_os_string(),
++        "--windcrafter-host".into(), "--creative".into(),
++        "--world".into(), world,
++        "--render-distance".into(), "2".into(),
++    ];
++    horizon_game::spawn_embedded(launch_args, horizon_official::register)
++        .expect("start Horizon game thread");
++
++    let deadline = Instant::now() + Duration::from_secs(180);
++    let control = loop {
++        if let Some(control) = control::embedded_control() { break control; }
++        assert!(Instant::now() < deadline, "Horizon session did not publish the in-process queue");
++        thread::sleep(Duration::from_millis(50));
++    };
++    assert_eq!(std::env::current_dir().expect("native host cwd after Horizon start"), host_cwd,
++        "embedded Horizon must not change the native host working directory");
++    eprintln!("queue ready; waiting for the real world and player");
++    let initial = loop {
++        let value = command(&control, "status");
++        if value.get("player").is_some_and(|player| player.is_object())
++            && value["server"]["loaded"] == true
++        { break value; }
++        assert!(Instant::now() < deadline, "Horizon did not load a player: {value}");
++        thread::sleep(Duration::from_millis(100));
++    };
++    eprintln!("initial status: {initial}");
++    if let Some([x, y, z]) = verify_cell {
++        let found = command(&control, &format!("block {x} {y} {z}"));
++        eprintln!("reloaded authoritative block: {found}");
++        assert_eq!(found["block"], "minecraft:grass_block", "placed block did not persist across session restart");
++        let player = &initial["player"]["position"];
++        let delta = [
++            x as f64 + 0.5 - player[0].as_f64().unwrap(),
++            y as f64 + 0.5 - (player[1].as_f64().unwrap() + 1.62),
++            z as f64 + 0.5 - player[2].as_f64().unwrap(),
++        ];
++        let length = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
++        let yaw = (-delta[0]).atan2(delta[2]).to_degrees() as f32;
++        let pitch = (-(delta[1] / length).clamp(-1.0, 1.0).asin()).to_degrees() as f32;
++        let pose_reply: Value = serde_json::from_str(&control.host_pose(HostPose {
++            sequence: 2,
++            position: [player[0].as_f64().unwrap(), player[1].as_f64().unwrap(), player[2].as_f64().unwrap()],
++            yaw,
++            pitch,
++            view_ray: Some(HostRay {
++                origin: [player[0].as_f64().unwrap(), player[1].as_f64().unwrap() + 1.62, player[2].as_f64().unwrap()],
++                direction: [delta[0] / length, delta[1] / length, delta[2] / length],
++            }),
++        }).expect("pose toward persisted block")).expect("pose JSON");
++        assert_eq!(pose_reply["ok"], true);
++        let aimed = command(&control, "status");
++        eprintln!("aimed Horizon target: {}", aimed["target"]);
++        let broken = command(&control, "mouse left click");
++        eprintln!("Horizon break handler: {broken}");
++        let after_break = command(&control, &format!("block {x} {y} {z}"));
++        eprintln!("post-break authoritative block: {after_break}");
++        assert_eq!(after_break["block"], "minecraft:air", "Horizon break handler did not remove persisted block");
++        command(&control, "save");
++        command(&control, "quit");
++        return;
++    }
++    let p = initial["player"]["position"].as_array().expect("Horizon player position");
++    let position = [p[0].as_f64().unwrap(), p[1].as_f64().unwrap(), p[2].as_f64().unwrap()];
++    let yaw = initial["yaw"].as_f64().unwrap_or(0.0) as f32;
++    let ack: Value = serde_json::from_str(&control.host_pose(HostPose {
++        sequence: 1,
++        position: [position[0], position[1], position[2]],
++        yaw,
++        pitch: 0.0,
++        view_ray: None,
++    }).expect("typed pose reply")).expect("pose JSON");
++    assert_eq!(ack["sequence"], 1);
++    assert_eq!(ack["ok"], true);
++    let after_pose = command(&control, "status");
++    eprintln!("typed pose applied; returned status: {after_pose}");
++
++    let before = command(&control, "status");
++    eprintln!("pre-click target: {}", before["target"]);
++    let target = &before["target"];
++    let hit = target["pos"].as_array().expect("Horizon target block");
++    let base = [hit[0].as_i64().unwrap() as i32, hit[1].as_i64().unwrap() as i32, hit[2].as_i64().unwrap() as i32];
++    let offsets = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
++    let candidates: Vec<[i32; 3]> = offsets.map(|offset| [base[0] + offset[0], base[1] + offset[1], base[2] + offset[2]]).into();
++    let mut old_blocks = Vec::new();
++    for [x, y, z] in &candidates {
++        old_blocks.push(command(&control, &format!("block {x} {y} {z}"))["block"].as_str().unwrap_or("").to_owned());
++    }
++    let given = command(&control, "give minecraft:grass_block 16");
++    eprintln!("Horizon give handler: {given}");
++    command(&control, "hotbar 1");
++    let placed = command(&control, "mouse right click");
++    eprintln!("Horizon right-click handler: {placed}");
++    let after_place = command(&control, "status");
++    eprintln!("post-click target/status: {after_place}");
++    let mut placed = None;
++    let neighborhood = command(&control, &format!("getblocks {} {} {}", base[0], base[1], base[2]));
++    for (index, entry) in neighborhood["blocks"].as_array().expect("batched Horizon block state") .iter().enumerate() {
++        let position = entry["pos"].as_array().expect("block position");
++        if old_blocks[index] != "minecraft:grass_block" && entry["block"].as_str() == Some("minecraft:grass_block[snowy=false]") {
++            placed = Some([position[0].as_i64().unwrap() as i32, position[1].as_i64().unwrap() as i32, position[2].as_i64().unwrap() as i32]);
++            break;
++        }
++    }
++    let [x, y, z] = placed.expect("Horizon right-click should place a grass block in the target neighborhood");
++    eprintln!("Horizon placed block at ({x},{y},{z}): {}", command(&control, &format!("block {x} {y} {z}")));
++    command(&control, "save");
++    eprintln!("Horizon save handler completed");
++    command(&control, "quit");
++    eprintln!("Horizon quit/save handler completed");
++    eprintln!("VERIFY_COMMAND {} {} {}", x, y, z);
++}
+diff --git a/crates/horizon-windcrafter-bridge/include/horizon_windcrafter_bridge.h b/crates/horizon-windcrafter-bridge/include/horizon_windcrafter_bridge.h
+new file mode 100644
+index 0000000000..c8f4f624be
+--- /dev/null
++++ b/crates/horizon-windcrafter-bridge/include/horizon_windcrafter_bridge.h
+@@ -0,0 +1,26 @@
++#ifndef HORIZON_WINDCRAFTER_BRIDGE_H
++#define HORIZON_WINDCRAFTER_BRIDGE_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Starts the real Horizon client on a dedicated in-process game thread. */
++int32_t wwhd_horizon_start(const char *resources, const char *game_dir,
++                           const char *home, const char *world);
++int32_t wwhd_horizon_ready(void);
++char *wwhd_horizon_status(void);
++char *wwhd_horizon_command(const char *command);
++char *wwhd_horizon_pose(uint64_t sequence, double x, double y, double z,
++                        float yaw, float pitch, double ray_x, double ray_y,
++                        double ray_z, double direction_x, double direction_y,
++                        double direction_z);
++void wwhd_horizon_free(char *value);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/crates/horizon-windcrafter-bridge/src/lib.rs b/crates/horizon-windcrafter-bridge/src/lib.rs
+new file mode 100644
+index 0000000000..dd185e6a3a
+--- /dev/null
++++ b/crates/horizon-windcrafter-bridge/src/lib.rs
+@@ -0,0 +1,164 @@
++//! Stable C ABI for a native host embedding the real Horizon game runtime.
++#![deny(unsafe_op_in_unsafe_fn)]
++
++use horizon_client::control::{self, EmbeddedControl, HostPose, HostRay};
++use std::{
++    ffi::{CStr, CString, c_char},
++    sync::{Mutex, OnceLock},
++    thread,
++};
++
++static STATUS: OnceLock<Mutex<String>> = OnceLock::new();
++static SEQUENCE: OnceLock<Mutex<u64>> = OnceLock::new();
++
++fn status() -> &'static Mutex<String> {
++    STATUS.get_or_init(|| Mutex::new("not started".into()))
++}
++
++fn c_string(value: String) -> *mut c_char {
++    CString::new(value.replace('\0', "�"))
++        .unwrap_or_else(|_| CString::new("invalid response").unwrap())
++        .into_raw()
++}
++
++unsafe fn input<'a>(value: *const c_char) -> Result<&'a str, String> {
++    if value.is_null() {
++        return Err("null string argument".into());
++    }
++    // SAFETY: callers of this C ABI must pass a readable NUL-terminated string.
++    unsafe { CStr::from_ptr(value) }
++        .to_str()
++        .map_err(|error| format!("argument is not UTF-8: {error}"))
++}
++
++fn control() -> Result<EmbeddedControl, String> {
++    control::embedded_control().ok_or_else(|| "Horizon gameplay session is not ready".into())
++}
++
++fn start_inner(resources: &str, game_dir: &str, home: &str, world: &str) -> Result<(), String> {
++    if control::embedded_control().is_some() {
++        return Err("Horizon gameplay session already started".into());
++    }
++    for path in [resources, game_dir, home] {
++        std::fs::create_dir_all(path).map_err(|error| format!("{}: {error}", path))?;
++    }
++    let args = vec![
++        "--resources".into(), resources.into(),
++        "--game-dir".into(), game_dir.into(),
++        "--home".into(), home.into(),
++        "--windcrafter-host".into(),
++        "--creative".into(),
++        "--world".into(), world.into(),
++        "--render-distance".into(), "2".into(),
++    ];
++    *status().lock().unwrap() = "starting Horizon gameplay".into();
++    let session = horizon_game::spawn_embedded(args, horizon_official::register)
++        .map_err(|error| format!("could not create Horizon game thread: {error}"))?;
++    let monitor = thread::Builder::new()
++        .name("Horizon session monitor".into())
++        .spawn(move || {
++            let message = match session.join() {
++                Ok(Ok(())) => "Horizon gameplay session stopped".into(),
++                Ok(Err(error)) => format!("Horizon startup failed: {error}"),
++                Err(_) => "Horizon gameplay session panicked".into(),
++            };
++            *status().lock().unwrap() = message;
++        });
++    if let Err(error) = monitor {
++        return Err(format!("could not create Horizon session monitor: {error}"));
++    }
++    Ok(())
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn wwhd_horizon_start(
++    resources: *const c_char,
++    game_dir: *const c_char,
++    home: *const c_char,
++    world: *const c_char,
++) -> i32 {
++    let result = (|| {
++        // SAFETY: each pointer is validated by input() before it is read.
++        let resources = unsafe { input(resources)? };
++        let game_dir = unsafe { input(game_dir)? };
++        let home = unsafe { input(home)? };
++        let world = unsafe { input(world)? };
++        start_inner(resources, game_dir, home, world)
++    })();
++    match result {
++        Ok(()) => 0,
++        Err(error) => {
++            *status().lock().unwrap() = error;
++            -1
++        }
++    }
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn wwhd_horizon_ready() -> i32 {
++    i32::from(control::embedded_control().is_some())
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn wwhd_horizon_status() -> *mut c_char {
++    c_string(status().lock().unwrap().clone())
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn wwhd_horizon_command(command: *const c_char) -> *mut c_char {
++    let result = (|| {
++        // SAFETY: command must point to a readable NUL-terminated UTF-8 string.
++        let command = unsafe { input(command)? };
++        control()?.command(command).map_err(|error| error.to_string())
++    })();
++    c_string(result.unwrap_or_else(|error| format!("{{\"error\":{}}}", serde_json_escape(&error))))
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn wwhd_horizon_pose(
++    sequence: u64,
++    x: f64,
++    y: f64,
++    z: f64,
++    yaw: f32,
++    pitch: f32,
++    ray_x: f64,
++    ray_y: f64,
++    ray_z: f64,
++    direction_x: f64,
++    direction_y: f64,
++    direction_z: f64,
++) -> *mut c_char {
++    let result = (|| {
++        let sequence_lock = SEQUENCE.get_or_init(|| Mutex::new(0));
++        let mut last = sequence_lock.lock().unwrap();
++        if sequence <= *last {
++            return Err(format!("stale host sequence {sequence}"));
++        }
++        control()?.queue_host_pose(HostPose {
++            sequence,
++            position: [x, y, z],
++            yaw,
++            pitch,
++            view_ray: Some(HostRay {
++                origin: [ray_x, ray_y, ray_z],
++                direction: [direction_x, direction_y, direction_z],
++            }),
++        }).map_err(|error| error.to_string())?;
++        *last = sequence;
++        Ok(format!("{{\"ok\":true,\"queued\":true,\"sequence\":{sequence}}}"))
++    })();
++    c_string(result.unwrap_or_else(|error| format!("{{\"error\":{}}}", serde_json_escape(&error))))
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn wwhd_horizon_free(value: *mut c_char) {
++    if !value.is_null() {
++        // SAFETY: pointers returned by this library's string functions must be freed once here.
++        drop(unsafe { CString::from_raw(value) });
++    }
++}
++
++fn serde_json_escape(value: &str) -> String {
++    format!("{:?}", value)
++}

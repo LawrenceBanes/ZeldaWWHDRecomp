@@ -82,11 +82,21 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
 
         package_guest_ipa.run = fake_run
         try:
+            horizon_resources = root / "horizon-resources"
+            for name in ("registries.json", "items.json", "model-states.json"):
+                (horizon_resources / name).parent.mkdir(parents=True, exist_ok=True)
+                (horizon_resources / name).write_text("{}")
+            (horizon_resources / "assets").mkdir()
+            (horizon_resources / "assets" / "pack.mcmeta").write_text("{}")
+            (horizon_resources / "data").mkdir()
             output = root / "private.ipa"
             package_guest_ipa.package_guest(app, framework, output, game, "llvm-objdump", "llvm-nm")
             external_output = root / "external.ipa"
             package_guest_ipa.package_guest(app, framework, external_output, None, "llvm-objdump", "llvm-nm",
                                             game, "USA")
+            external_with_horizon = root / "external-with-horizon.ipa"
+            package_guest_ipa.package_guest(app, framework, external_with_horizon, None, "llvm-objdump", "llvm-nm",
+                                            game, "USA", horizon_resources)
             include_libsystem[0] = False
             try:
                 package_guest_ipa.package_guest(app, framework, root / "missing-libsystem.ipa", None,
@@ -117,6 +127,13 @@ def test_private_unsigned_framework_ipa_and_local_game_tree():
             index = json.loads(archive.read("Payload/WindWakerHD.app/WWHDGameAssets.json"))
             assert index["rpx_sha256"] == hashlib.sha256(rpx_bytes).hexdigest()
             assert index["region"] == "USA"
+        with zipfile.ZipFile(external_with_horizon) as archive:
+            assert archive.testzip() is None
+            names = set(archive.namelist())
+            assert "Payload/WindWakerHD.app/WWHDGameAssets.json" in names
+            assert "Payload/WindWakerHD.app/WindCrafter/Horizon/resources/registries.json" in names
+            assert "Payload/WindWakerHD.app/WindCrafter/Horizon/resources/assets/pack.mcmeta" in names
+            assert "Payload/WindWakerHD.app/game/code/cking.rpx" not in names
 
 
 def test_required_libsystem_load_command():

@@ -26,3 +26,13 @@ clears active touch state when auto-hide applies. A disconnect makes the overlay
 restarting the app. Scene suspension, cancellation and orientation/bounds changes also clear the touch
 state. The pure model tests cover input mapping, multiple identities, cancellation, dead zones, editing,
 visibility, persistence and safe-area geometry; they do not replace physical-device gameplay testing.
+
+## WindCrafter HD test controls
+
+The experimental WindCrafter iOS build adds a five-button row above the existing overlay. The
+**Minecraft** button toggles block mode; **Place**, **Break**, **‹ Slot**, and **Slot ›** appear while
+the mode is on. Each control has an accessibility label and accepts a separate touch, so the left
+stick can keep moving Link while another finger places or breaks a block. These buttons send actions
+to the same native WindCrafter adapter as keyboard input; with Minecraft mode off, existing Zelda
+buttons keep their original behavior. This temporary row is not part of the ordinary touch layout
+editor. The combined game has not yet been validated on an iPhone.

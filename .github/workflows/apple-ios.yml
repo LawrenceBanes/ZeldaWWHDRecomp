@@ -23,6 +23,11 @@ on:
         type: boolean
         required: false
         default: false
+      build_windcrafter_horizon_bridge:
+        description: Build and link Horizon's in-process ARM64 bridge into the game-free WWHD iOS host
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -44,6 +49,46 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk appletvos --show-sdk-version
+
+      - name: Install Rust for the Horizon iOS target
+        if: ${{ inputs.build_windcrafter_horizon_bridge }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Prepare the pinned Horizon embedding source
+        if: ${{ inputs.build_windcrafter_horizon_bridge }}
+        run: python3 tools/horizon/prepare_source.py "$RUNNER_TEMP/horizon-ios"
+
+      - name: Compile Horizon gameplay and bridge for iPhoneOS ARM64
+        if: ${{ inputs.build_windcrafter_horizon_bridge }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/horizon-ios"
+          export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          cargo build --locked --release --target aarch64-apple-ios -p horizon-windcrafter-bridge --lib
+          cargo tree --locked --target aarch64-apple-ios -p horizon-windcrafter-bridge -e features -i wgpu \
+            | tee "$RUNNER_TEMP/horizon-wgpu-features.txt"
+          if grep -F 'wgpu feature "gles"' "$RUNNER_TEMP/horizon-wgpu-features.txt"; then
+            echo "::error::The Horizon iOS bridge unexpectedly enables GLES."
+            exit 1
+          fi
+          cargo rustc --locked --release --target aarch64-apple-ios -p horizon-windcrafter-bridge --lib -- \
+            --print native-static-libs 2>&1 | tee "$RUNNER_TEMP/horizon-native-static-libs.txt"
+          native_libs="$(sed -n 's/^note: native-static-libs: //p' "$RUNNER_TEMP/horizon-native-static-libs.txt" | tail -1)"
+          test -s target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a
+          test -n "$native_libs"
+          xcrun --sdk iphoneos lipo -info target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a
+          xcrun --sdk iphoneos llvm-nm -g target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a | grep -q '_wwhd_horizon_start'
+          echo "WWHD_HORIZON_BRIDGE_LIB=$RUNNER_TEMP/horizon-ios/target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a" >> "$GITHUB_ENV"
+          echo "WWHD_HORIZON_SOURCE_DIR=$RUNNER_TEMP/horizon-ios" >> "$GITHUB_ENV"
+          echo "WWHD_HORIZON_NATIVE_LIBRARIES=$native_libs" >> "$GITHUB_ENV"
+          file target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a
+          echo "Horizon ARM64 native link requirements: $native_libs"
 
       - name: Unsigned IPA packager unit checks
         run: |
@@ -112,8 +157,18 @@ jobs:
           assert info['MinimumOSVersion'] == '17.0'
           assert (app / info['CFBundleExecutable']).is_file()
           assert not (app / 'Frameworks' / 'Guest.framework').exists(), 'synthetic/game guest must not enter public CI artifact'
+          assert not (app / 'WindCrafter' / 'Horizon' / 'resources').exists(), 'private Minecraft resources must stay out of public CI'
           print('game-free iOS module host bundle metadata passed')
           PY
+          if [[ "${{ inputs.build_windcrafter_horizon_bridge }}" == "true" ]]; then
+            executable="$app/WindWakerHD"
+            xcrun --sdk iphoneos llvm-nm -gU "$executable" | grep -q '_wwhd_horizon_start'
+            if xcrun --sdk iphoneos otool -L "$executable" | grep -Eiq 'OpenGL|GLES|EGL'; then
+              echo "::error::The WWHD iOS host has an OpenGL/GLES/EGL runtime dependency."
+              exit 1
+            fi
+            echo "The game-free iOS host contains the ARM64 Horizon bridge and no OpenGL/GLES/EGL dependency."
+          fi
 
       - name: Build Xcode synthetic Guest.framework and package through production path
         run: |

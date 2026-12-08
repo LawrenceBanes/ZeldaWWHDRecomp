@@ -926,6 +926,21 @@ static void* run_game(void*) {
                          [fm fileExistsAtPath:[bundled_game stringByAppendingPathComponent:@"content"]] &&
                          [fm fileExistsAtPath:[bundled_game stringByAppendingPathComponent:@"meta/meta.xml"]];
     NSString* game_path = external_exists ? external_game : bundled_game;
+    NSString* horizon_external = [documents stringByAppendingPathComponent:@"WindCrafter/Horizon/resources"];
+    NSString* horizon_bundled = [[NSBundle mainBundle].bundlePath
+        stringByAppendingPathComponent:@"WindCrafter/Horizon/resources"];
+    NSString* horizon_resources = [fm fileExistsAtPath:[horizon_external stringByAppendingPathComponent:@"registries.json"]]
+        ? horizon_external : horizon_bundled;
+    if ([fm fileExistsAtPath:[horizon_resources stringByAppendingPathComponent:@"registries.json"]]) {
+        setenv("WWHD_HORIZON_RESOURCES", horizon_resources.fileSystemRepresentation, 1);
+        log_msg("[windcrafter] Horizon resource root: %s", horizon_resources.fileSystemRepresentation);
+    } else {
+        log_msg("[windcrafter] no Horizon resources found; bundled path: %s", horizon_bundled.fileSystemRepresentation);
+    }
+#ifdef WWHD_HORIZON_BRIDGE
+    if (!getenv("WWHD_HORIZON_STARTER_ITEM"))
+        setenv("WWHD_HORIZON_STARTER_ITEM", "minecraft:grass_block", 0);
+#endif
     if (external_exists && !external_ready) {
         NSString* message = @"The external game folder is incomplete. In Files, copy the supplied game folder to Wind Waker HD/Documents/game. It must contain code, content, and meta.";
         log_msg("[ios-guest:E_GAME_ASSETS] %s", message.UTF8String);
@@ -1021,7 +1036,10 @@ static void* run_game(void*) {
 #endif
     [g_view layoutIfNeeded];
 #if !TARGET_OS_TV
-    [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer*) { [g_view followTextInput]; }];
+    [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer*) {
+        [g_view followTextInput];
+        touch_controls::refresh_windcrafter_controls();
+    }];
 #endif
     static bool started = false;
     if (started) return;

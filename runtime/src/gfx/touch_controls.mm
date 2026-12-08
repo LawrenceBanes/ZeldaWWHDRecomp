@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include "../input.h"
 #include "../platform/touch_controller_model.h"
+#include "../windcrafter/adapter.hpp"
 
 using namespace touch_controller;
 
@@ -19,6 +20,9 @@ using namespace touch_controller;
 - (void)finishLayoutEditing;
 - (void)resetTouches;
 - (void)updatePad;
+- (void)windcrafterButtonPressed:(UIButton*)button;
+- (void)layoutWindcrafterButtons;
+- (void)refreshWindcrafterButtons;
 @end
 
 @interface WWTouchControlsView (TouchSettingsPrivate)
@@ -38,6 +42,7 @@ using namespace touch_controller;
     BOOL _controllerConnected;
     BOOL _editing;
     CGSize _lastBounds;
+    UIButton* _windcrafterButtons[5];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -61,6 +66,27 @@ using namespace touch_controller;
         NSString* encoded = [d stringForKey:key];
         if (encoded) Layout::decode(encoded.UTF8String ?: "", _settings.layout);
         _settings.sanitize();
+        const char* titles[] = {"Minecraft", "Place", "Break", "‹ Slot", "Slot ›"};
+        const char* labels[] = {"Toggle Minecraft building mode", "Place selected Minecraft block",
+            "Break targeted Minecraft block", "Select previous Minecraft hotbar slot",
+            "Select next Minecraft hotbar slot"};
+        for (NSInteger i = 0; i < 5; ++i) {
+            UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
+            [button setTitle:[NSString stringWithUTF8String:titles[i]] forState:UIControlStateNormal];
+            button.accessibilityLabel = [NSString stringWithUTF8String:labels[i]];
+            button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+            button.titleLabel.adjustsFontSizeToFitWidth = YES;
+            button.titleLabel.minimumScaleFactor = .75;
+            button.backgroundColor = [UIColor colorWithWhite:.05 alpha:.72];
+            button.tintColor = UIColor.whiteColor;
+            button.layer.cornerRadius = 9;
+            button.layer.borderWidth = 1;
+            button.layer.borderColor = [UIColor colorWithWhite:1 alpha:.6].CGColor;
+            button.tag = i;
+            [button addTarget:self action:@selector(windcrafterButtonPressed:) forControlEvents:UIControlEventTouchUpInside];
+            [self addSubview:button];
+            _windcrafterButtons[i] = button;
+        }
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillResign:)
             name:UIApplicationWillResignActiveNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillResign:)
@@ -95,15 +121,59 @@ using namespace touch_controller;
         [self resetTouches];
     }
     [self rebuildGeometry];
+    [self layoutWindcrafterButtons];
     [self setNeedsDisplay];
 }
-- (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self rebuildGeometry]; [self setNeedsDisplay]; }
+- (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self rebuildGeometry]; [self layoutWindcrafterButtons]; [self setNeedsDisplay]; }
 
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent*)event {
     (void)event;
     if (_editing || CGRectContainsPoint([self gearRect], p)) return YES;
     if (![self controlsVisible]) return NO;
+    for (NSInteger i = 0; i < 5; ++i) {
+        UIButton* button = _windcrafterButtons[i];
+        if (!button.hidden && CGRectContainsPoint(button.frame, p)) return YES;
+    }
     return touch_controller::hit_control({(float)p.x,(float)p.y}, _geometry) >= 0;
+}
+
+- (void)layoutWindcrafterButtons {
+    if (!_windcrafterButtons[0]) return;
+    const BOOL shown = [self controlsVisible] && !_editing;
+    const BOOL enabled = windcrafter::adapter::touch_mode_enabled();
+    CGRect safe = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
+    CGFloat height = MAX(34.f, MIN(42.f, _geometry.unit * .085f));
+    CGFloat gap = 7.f;
+    CGFloat width = MAX(62.f, MIN(82.f, (safe.size.width - 4.f * gap) / 5.f));
+    CGFloat rowWidth = width * 5.f + gap * 4.f;
+    CGFloat left = CGRectGetMidX(safe) - rowWidth * .5f;
+    CGFloat top = CGRectGetMinY(safe) + 8.f;
+    _windcrafterButtons[0].frame = CGRectMake(CGRectGetMidX(safe) - width * .65f, top, width * 1.3f, height);
+    _windcrafterButtons[0].hidden = !shown;
+    _windcrafterButtons[0].accessibilityValue = enabled ? @"On" : @"Off";
+    _windcrafterButtons[0].accessibilityLabel = enabled ? @"Turn Minecraft building mode off" : @"Turn Minecraft building mode on";
+    for (NSInteger i = 1; i < 5; ++i) {
+        _windcrafterButtons[i].frame = CGRectMake(left + (i - 1) * (width + gap), top + height + gap, width, height);
+        _windcrafterButtons[i].hidden = !shown || !enabled;
+    }
+}
+
+- (void)refreshWindcrafterButtons {
+    [self layoutWindcrafterButtons];
+    [self setNeedsDisplay];
+}
+
+- (void)windcrafterButtonPressed:(UIButton*)button {
+    switch (button.tag) {
+        case 0: windcrafter::adapter::touch_set_mode(!windcrafter::adapter::touch_mode_enabled()); break;
+        case 1: windcrafter::adapter::touch_place(); break;
+        case 2: windcrafter::adapter::touch_break(); break;
+        case 3: windcrafter::adapter::touch_hotbar(-1); break;
+        case 4: windcrafter::adapter::touch_hotbar(1); break;
+        default: break;
+    }
+    [self layoutWindcrafterButtons];
+    [self setNeedsDisplay];
 }
 
 - (uint64_t)identity:(UITouch*)t { return (uint64_t)(uintptr_t)(__bridge void*)t; }
@@ -336,6 +406,10 @@ static __weak WWTouchControlsView* g_view;
 void set_view(WWTouchControlsView* view) { g_view=view; }
 void controller_connection_changed(bool connected) {
     void (^apply)(void)=^{ [g_view setPhysicalControllerConnected:connected]; };
+    if (NSThread.isMainThread) apply(); else dispatch_async(dispatch_get_main_queue(), apply);
+}
+void refresh_windcrafter_controls() {
+    void (^apply)(void)=^{ [g_view refreshWindcrafterButtons]; };
     if (NSThread.isMainThread) apply(); else dispatch_async(dispatch_get_main_queue(), apply);
 }
 }

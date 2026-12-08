@@ -6,9 +6,16 @@
 #include "mods/story_actors.h"
 #include "platform/host.h"
 #include "runtime.h"
+#ifdef WWHD_HORIZON_BRIDGE
+#include "horizon_windcrafter_bridge.h"
+#include "mods/mod_json.h"
+#include <cstdlib>
+#endif
 
 #include <atomic>
+#include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <iomanip>
@@ -29,11 +36,14 @@ constexpr std::uint32_t kBreakButton = input::kB;
 constexpr double kHostUnitsPerBlock = 100.0;
 constexpr double kReach = 450.0;
 constexpr std::size_t kMaxLoadedActors = 63;  // the actor loader caps its lifetime history at 128
+constexpr std::uint8_t kPlace = 1u << 0;
+constexpr std::uint8_t kBreak = 1u << 1;
 
 windcrafter::ChordLatch g_master_latch{kMasterChord};
 std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_in_gameplay{false};
 std::atomic<std::uint8_t> g_pending_actions{0};
+std::atomic<int> g_pending_hotbar_delta{0};
 std::atomic<bool> g_refresh{true};
 std::uint32_t g_last_input_buttons = 0;
 bool g_store_loaded = false;
@@ -42,8 +52,244 @@ windcrafter::WorldStore g_store;
 windcrafter::SceneIdentity g_last_scene;
 bool g_have_scene = false;
 
-constexpr std::uint8_t kPlace = 1u << 0;
-constexpr std::uint8_t kBreak = 1u << 1;
+bool camera_ray(Cpu* cpu, windcrafter::Vec3& origin, windcrafter::Vec3& direction);
+bool apply_scene(Cpu* cpu, const windcrafter::SceneIdentity& scene,
+                 const windcrafter::WorldStore& proposed, std::string& why);
+
+#ifdef WWHD_HORIZON_BRIDGE
+bool g_horizon_start_attempted = false;
+bool g_horizon_failed = false;
+bool g_horizon_mapping_ready = false;
+bool g_horizon_starter_attempted = false;
+windcrafter::Vec3 g_horizon_host_origin{};
+windcrafter::Vec3 g_horizon_world_origin{};
+std::uint64_t g_horizon_pose_sequence = 0;
+int g_horizon_hotbar_slot = 1;
+std::chrono::steady_clock::time_point g_horizon_last_pose{};
+
+windcrafter::Vec3 actor_position(const windcrafter::Cell& cell) {
+    if (!g_horizon_mapping_ready)
+        return {double(cell.x) * kHostUnitsPerBlock, double(cell.y) * kHostUnitsPerBlock,
+                double(cell.z) * kHostUnitsPerBlock};
+    return {g_horizon_host_origin.x + (double(cell.x) - g_horizon_world_origin.x) * kHostUnitsPerBlock,
+            g_horizon_host_origin.y + (double(cell.y) - g_horizon_world_origin.y) * kHostUnitsPerBlock,
+            g_horizon_host_origin.z + (double(cell.z) - g_horizon_world_origin.z) * kHostUnitsPerBlock};
+}
+
+std::string horizon_reply(const char* raw) {
+    if (!raw) return {};
+    std::string result(raw);
+    wwhd_horizon_free(const_cast<char*>(raw));
+    return result;
+}
+
+std::string horizon_command(const std::string& command) {
+    return horizon_reply(wwhd_horizon_command(command.c_str()));
+}
+
+bool start_horizon() {
+    if (wwhd_horizon_ready()) return true;
+    if (g_horizon_failed) return false;
+    if (g_horizon_start_attempted) {
+        const auto state = horizon_reply(wwhd_horizon_status());
+        if (state.rfind("Horizon startup failed:", 0) == 0 ||
+            state == "Horizon gameplay session panicked") {
+            g_horizon_failed = true;
+            LOG("[windcrafter] embedded Horizon stopped during startup: %s", state.c_str());
+        }
+        return false;
+    }
+    g_horizon_start_attempted = true;
+    const char* resources = std::getenv("WWHD_HORIZON_RESOURCES");
+    if (!resources || !*resources) {
+        g_horizon_failed = true;
+        LOG("[windcrafter] Horizon resources are missing; install prepared resources at Documents/WindCrafter/Horizon/resources");
+        return false;
+    }
+    const auto root = std::filesystem::path(host::config_dir()) / "WindCrafter" / "Horizon";
+    const auto game_dir = root / "game";
+    const auto home = root / "home";
+    std::filesystem::create_directories(game_dir);
+    std::filesystem::create_directories(home);
+    const auto resources_path = std::filesystem::absolute(resources).string();
+    const auto game_path = std::filesystem::absolute(game_dir).string();
+    const auto home_path = std::filesystem::absolute(home).string();
+    const int result = wwhd_horizon_start(resources_path.c_str(), game_path.c_str(), home_path.c_str(), "WindCrafter HD");
+    if (result != 0) {
+        const auto message = horizon_reply(wwhd_horizon_status());
+        g_horizon_failed = true;
+        LOG("[windcrafter] Horizon startup failed: %s", message.c_str());
+        return false;
+    }
+    LOG("[windcrafter] requested in-process Horizon startup");
+    return wwhd_horizon_ready() != 0;
+}
+
+bool json_position(const mods::json::Value& value, windcrafter::Vec3& position) {
+    if (value.type != mods::json::Value::Array || value.array.size() != 3) return false;
+    for (const auto& coordinate : value.array)
+        if (coordinate.type != mods::json::Value::Number || !std::isfinite(coordinate.number)) return false;
+    position = {value.array[0].number, value.array[1].number, value.array[2].number};
+    return true;
+}
+
+bool horizon_status(mods::json::Value& status) {
+    try {
+        status = mods::json::parse(horizon_command("status"));
+        return status.type == mods::json::Value::Object && status.get("player").type == mods::json::Value::Object;
+    } catch (const std::exception& error) {
+        LOG("[windcrafter] invalid Horizon status reply: %s", error.what());
+        return false;
+    }
+}
+
+bool sync_horizon_pose(Cpu* cpu, const windcrafter::Vec3& feet, std::int16_t heading) {
+    if (!start_horizon()) return false;
+    windcrafter::Vec3 camera_origin{}, direction{};
+    if (!camera_ray(cpu, camera_origin, direction)) {
+        const double radians = double(heading) * (2.0 * 3.14159265358979323846 / 65536.0);
+        direction = {std::sin(radians), 0.0, std::cos(radians)};
+    }
+    if (!g_horizon_mapping_ready) {
+        mods::json::Value current;
+        if (!horizon_status(current) ||
+            !json_position(current.get("player").get("position"), g_horizon_world_origin)) return false;
+        g_horizon_host_origin = feet;
+        g_horizon_mapping_ready = true;
+        LOG("[windcrafter] mapped Link to Horizon world origin (%.1f,%.1f,%.1f)",
+            g_horizon_world_origin.x, g_horizon_world_origin.y, g_horizon_world_origin.z);
+    }
+    if (!g_horizon_starter_attempted) {
+        g_horizon_starter_attempted = true;
+        const char* starter = std::getenv("WWHD_HORIZON_STARTER_ITEM");
+        if (starter && *starter) {
+            const auto reply = horizon_command("give " + std::string(starter) + " 64");
+            LOG("[windcrafter] Horizon starter-item handler (%s): %s", starter, reply.c_str());
+        }
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (g_horizon_last_pose.time_since_epoch().count() &&
+        now - g_horizon_last_pose < std::chrono::milliseconds(50)) return true;
+    const double yaw = std::atan2(-direction.x, direction.z) * 180.0 / 3.14159265358979323846;
+    const double pitch = -std::asin(std::clamp(direction.y, -1.0, 1.0)) * 180.0 / 3.14159265358979323846;
+    const double x = g_horizon_world_origin.x + (feet.x - g_horizon_host_origin.x) / kHostUnitsPerBlock;
+    const double y = g_horizon_world_origin.y + (feet.y - g_horizon_host_origin.y) / kHostUnitsPerBlock;
+    const double z = g_horizon_world_origin.z + (feet.z - g_horizon_host_origin.z) / kHostUnitsPerBlock;
+    const double direction_length = std::hypot(direction.x, std::hypot(direction.y, direction.z));
+    if (!std::isfinite(direction_length) || direction_length < 1.0e-8) return false;
+    direction = {direction.x / direction_length, direction.y / direction_length, direction.z / direction_length};
+    const double ray_x = g_horizon_world_origin.x + (feet.x - g_horizon_host_origin.x) / kHostUnitsPerBlock;
+    const double ray_y = g_horizon_world_origin.y + (feet.y + 50.0 - g_horizon_host_origin.y) / kHostUnitsPerBlock;
+    const double ray_z = g_horizon_world_origin.z + (feet.z - g_horizon_host_origin.z) / kHostUnitsPerBlock;
+    const auto reply = horizon_reply(wwhd_horizon_pose(++g_horizon_pose_sequence, x, y, z, float(yaw), float(pitch),
+        ray_x, ray_y, ray_z, direction.x, direction.y, direction.z));
+    g_horizon_last_pose = now;
+    try {
+        const auto result = mods::json::parse(reply);
+        return result.type == mods::json::Value::Object && result.get("error").type == mods::json::Value::Null;
+    } catch (...) {
+        LOG("[windcrafter] invalid Horizon pose reply: %s", reply.c_str());
+        return false;
+    }
+}
+
+bool horizon_target(const mods::json::Value& status, windcrafter::Cell& cell, std::string& block) {
+    const auto& target = status.get("target");
+    if (target.type != mods::json::Value::Object) return false;
+    windcrafter::Vec3 position{};
+    if (!json_position(target.get("pos"), position)) return false;
+    cell = {int(position.x), int(position.y), int(position.z)};
+    block = target.get("block").string();
+    return !block.empty();
+}
+
+bool horizon_block_state(const windcrafter::Cell& cell, std::string& block) {
+    try {
+        const auto reply = mods::json::parse(horizon_command("block " + std::to_string(cell.x) + " " +
+            std::to_string(cell.y) + " " + std::to_string(cell.z)));
+        block = reply.get("block").string();
+        return !block.empty();
+    } catch (const std::exception& error) {
+        LOG("[windcrafter] invalid authoritative Horizon block reply: %s", error.what());
+        return false;
+    }
+}
+
+bool horizon_block_neighborhood(const windcrafter::Cell& center,
+    std::vector<std::pair<windcrafter::Cell, std::string>>& blocks) {
+    try {
+        const auto reply = mods::json::parse(horizon_command("getblocks " + std::to_string(center.x) + " " +
+            std::to_string(center.y) + " " + std::to_string(center.z)));
+        const auto& entries = reply.get("blocks");
+        if (entries.type != mods::json::Value::Array) return false;
+        for (const auto& entry : entries.array) {
+            const auto& position = entry.get("pos");
+            if (position.type != mods::json::Value::Array || position.array.size() != 3) continue;
+            if (position.array[0].type != mods::json::Value::Number ||
+                position.array[1].type != mods::json::Value::Number ||
+                position.array[2].type != mods::json::Value::Number) continue;
+            const windcrafter::Cell cell{int(position.array[0].number), int(position.array[1].number),
+                                         int(position.array[2].number)};
+            const auto& state = entry.get("block");
+            if (state.type == mods::json::Value::String)
+                blocks.emplace_back(cell, state.string());
+        }
+        return !blocks.empty();
+    } catch (const std::exception& error) {
+        LOG("[windcrafter] invalid Horizon block neighborhood reply: %s", error.what());
+        return false;
+    }
+}
+
+void apply_horizon_actor_update(Cpu* cpu, const windcrafter::SceneIdentity& scene,
+                                windcrafter::Cell cell, const std::string& block) {
+    auto proposed = g_store;
+    const bool changed = block == kBlockId ? proposed.place(scene, cell, block) : proposed.remove(scene, cell);
+    if (!changed) return;
+    std::string why;
+    if (!apply_scene(cpu, scene, proposed, why)) {
+        LOG("[windcrafter] Horizon block actor update refused: %s", why.c_str());
+        return;
+    }
+    g_store = std::move(proposed);  // render cache only; Horizon owns the block state and save.
+    LOG("[windcrafter] rendered Horizon-owned %s at (%d,%d,%d)", block.c_str(), cell.x, cell.y, cell.z);
+}
+
+void horizon_interact(Cpu* cpu, const windcrafter::SceneIdentity& scene,
+                      const windcrafter::Vec3& feet, std::int16_t heading, std::uint8_t actions) {
+    g_horizon_last_pose = {};
+    if (!sync_horizon_pose(cpu, feet, heading)) return;
+    mods::json::Value before;
+    if (!horizon_status(before)) return;
+    windcrafter::Cell old_cell{};
+    std::string old_block;
+    const bool had_target = horizon_target(before, old_cell, old_block);
+    const bool breaking = (actions & kBreak) != 0;
+    std::vector<std::pair<windcrafter::Cell, std::string>> before_neighbors;
+    if (!breaking && had_target) horizon_block_neighborhood(old_cell, before_neighbors);
+    const auto click = horizon_command(breaking ? "mouse left click" : "mouse right click");
+    LOG("[windcrafter] Horizon %s reply: %s", breaking ? "break" : "place/use", click.c_str());
+    mods::json::Value after;
+    if (!horizon_status(after)) return;
+    if (breaking && had_target) {
+        std::string state;
+        if (horizon_block_state(old_cell, state)) apply_horizon_actor_update(cpu, scene, old_cell, state);
+    } else if (!breaking) {
+        std::vector<std::pair<windcrafter::Cell, std::string>> after_neighbors;
+        if (had_target && horizon_block_neighborhood(old_cell, after_neighbors)) {
+            for (const auto& [cell, before_block] : before_neighbors) {
+                const auto changed = std::find_if(after_neighbors.begin(), after_neighbors.end(),
+                    [&](const auto& entry) { return entry.first == cell; });
+                if (changed != after_neighbors.end() && before_block != kBlockId && changed->second == kBlockId) {
+                    apply_horizon_actor_update(cpu, scene, cell, changed->second);
+                LOG("[windcrafter] Horizon placement reconciled at (%d,%d,%d)", cell.x, cell.y, cell.z);
+                break;
+                }
+            }
+        }
+    }
+}
+#endif
 
 std::filesystem::path save_path() {
     return std::filesystem::path(host::config_dir()) / "WindCrafter" / "blocks.bin";
@@ -113,9 +359,15 @@ std::vector<story_notebook::ManifestActor> actors_for(const windcrafter::SceneId
         actor.behaviour = "static";
         actor.stage = scene.scene.substr(0, scene.scene.find(':'));
         actor.room = unsigned(std::stoul(scene.scene.substr(scene.scene.find(':') + 1)));
-        actor.position = {float(double(placement.cell.x) * kHostUnitsPerBlock),
-                          float(double(placement.cell.y) * kHostUnitsPerBlock),
-                          float(double(placement.cell.z) * kHostUnitsPerBlock)};
+        const auto position =
+#ifdef WWHD_HORIZON_BRIDGE
+            actor_position(placement.cell);
+#else
+            windcrafter::Vec3{double(placement.cell.x) * kHostUnitsPerBlock,
+                              double(placement.cell.y) * kHostUnitsPerBlock,
+                              double(placement.cell.z) * kHostUnitsPerBlock};
+#endif
+        actor.position = {float(position.x), float(position.y), float(position.z)};
         actor.collision_mesh = kModelId;
         actors.push_back(std::move(actor));
     }
@@ -185,6 +437,11 @@ bool camera_ray(Cpu* cpu, windcrafter::Vec3& origin, windcrafter::Vec3& directio
 
 void interact(Cpu* cpu, std::uint32_t link, const windcrafter::SceneIdentity& scene,
               const windcrafter::Vec3& feet, std::int16_t heading, std::uint8_t actions) {
+#ifdef WWHD_HORIZON_BRIDGE
+    horizon_interact(cpu, scene, feet, heading, actions);
+    (void)link;
+    return;
+#endif
     const double radians = double(heading) * (2.0 * 3.14159265358979323846 / 65536.0);
     const windcrafter::Vec3 heading_direction{std::sin(radians), 0.0, std::cos(radians)};
     const auto frame = coordinate_frame();
@@ -311,6 +568,13 @@ void filter_pad(input::PadState& pad) {
 
     const bool enabled = g_enabled.load(std::memory_order_relaxed);
     if (!enabled) return;
+    int hotbar_delta = 0;
+    if (pressed & (input::kUp | input::kRight)) ++hotbar_delta;
+    if (pressed & (input::kDown | input::kLeft)) --hotbar_delta;
+    if (hotbar_delta) {
+        g_pending_hotbar_delta.fetch_add(hotbar_delta, std::memory_order_relaxed);
+        pad.buttons &= ~(input::kUp | input::kDown | input::kLeft | input::kRight);
+    }
     std::uint8_t action = 0;
     if (pressed & kPlaceButton) action |= kPlace;
     if (pressed & kBreakButton) action |= kBreak;
@@ -318,14 +582,37 @@ void filter_pad(input::PadState& pad) {
     pad.buttons &= ~(kPlaceButton | kBreakButton);
 }
 
+bool touch_mode_enabled() { return g_enabled.load(std::memory_order_relaxed); }
+
+void touch_set_mode(bool enabled) {
+    g_enabled.store(enabled, std::memory_order_relaxed);
+    g_pending_actions.store(0, std::memory_order_relaxed);
+    g_refresh.store(true, std::memory_order_relaxed);
+    LOG("[windcrafter] creative block mode %s (touch)", enabled ? "on" : "off");
+}
+
+void touch_place() {
+    if (touch_mode_enabled()) g_pending_actions.fetch_or(kPlace, std::memory_order_relaxed);
+}
+
+void touch_break() {
+    if (touch_mode_enabled()) g_pending_actions.fetch_or(kBreak, std::memory_order_relaxed);
+}
+
+void touch_hotbar(int delta) {
+    if (touch_mode_enabled() && delta) g_pending_hotbar_delta.fetch_add(delta, std::memory_order_relaxed);
+}
+
 void link_tick(Cpu* cpu, std::uint32_t link) {
     if (!cpu || !link || link < mem::kMem2Start || link >= mem::kMem2End) return;
     const bool enabled = g_enabled.load(std::memory_order_relaxed);
+#ifndef WWHD_HORIZON_BRIDGE
     if (enabled && !load_store()) {
         g_enabled.store(false, std::memory_order_relaxed);
         g_refresh.store(true, std::memory_order_relaxed);
         return;
     }
+#endif
 
     const auto stage = current_stage();
     if (stage.empty() || stage == "sea_T" || stage == "Name") {
@@ -338,6 +625,15 @@ void link_tick(Cpu* cpu, std::uint32_t link) {
     const auto room = ld8(link + 0x0e);
     if (room > 63) return;
     const auto scene = identity(stage, room);
+#ifdef WWHD_HORIZON_BRIDGE
+    if (enabled) {
+        const windcrafter::Vec3 pose{ldf32(link + 0x314), ldf32(link + 0x318), ldf32(link + 0x31c)};
+        if (std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.z))
+            sync_horizon_pose(cpu, pose, static_cast<std::int16_t>(ld16(link + 0x322)));
+    }
+    if (enabled && g_pending_actions.load(std::memory_order_relaxed) &&
+        (!wwhd_horizon_ready() || !g_horizon_mapping_ready)) return;
+#endif
     const bool changed_scene = !g_have_scene || !(scene == g_last_scene);
     if (changed_scene || g_refresh.exchange(false, std::memory_order_relaxed)) {
         const auto proposed = enabled ? g_store : windcrafter::WorldStore{};
@@ -349,6 +645,18 @@ void link_tick(Cpu* cpu, std::uint32_t link) {
     }
 
     const std::uint8_t actions = g_pending_actions.exchange(0, std::memory_order_relaxed);
+#ifdef WWHD_HORIZON_BRIDGE
+    if (enabled && g_pending_hotbar_delta.load(std::memory_order_relaxed) &&
+        (!wwhd_horizon_ready() || !g_horizon_mapping_ready)) return;
+    if (enabled) {
+        const int delta = g_pending_hotbar_delta.exchange(0, std::memory_order_relaxed);
+        if (delta) {
+            g_horizon_hotbar_slot = ((g_horizon_hotbar_slot - 1 + delta) % 9 + 9) % 9 + 1;
+            const auto reply = horizon_command("hotbar " + std::to_string(g_horizon_hotbar_slot));
+            LOG("[windcrafter] Horizon hotbar %d: %s", g_horizon_hotbar_slot, reply.c_str());
+        }
+    }
+#endif
     if (!enabled || !actions) return;
     const windcrafter::Vec3 feet{ldf32(link + 0x314), ldf32(link + 0x318), ldf32(link + 0x31c)};
     if (!std::isfinite(feet.x) || !std::isfinite(feet.y) || !std::isfinite(feet.z)) return;

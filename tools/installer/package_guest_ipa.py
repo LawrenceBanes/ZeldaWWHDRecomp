@@ -41,11 +41,22 @@ def has_files_document_sharing(info: dict) -> bool:
                ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"))
 
 
+def validate_horizon_resources(root: Path):
+    required = ("registries.json", "items.json", "model-states.json", "assets", "data")
+    missing = [name for name in required if not (root / name).exists()]
+    if missing:
+        raise ValueError("prepared Horizon resources are incomplete; missing " + ", ".join(missing))
+
+
 def package_guest(app: Path, framework: Path, output: Path, game_root: Path | None, objdump: str, nm: str,
-                  external_game_root: Path | None = None, external_region: str = "USA"):
+                  external_game_root: Path | None = None, external_region: str = "USA",
+                  horizon_resources_root: Path | None = None):
     app = app.resolve(); framework = framework.resolve()
     if game_root is not None and external_game_root is not None:
         raise ValueError("choose either bundled --game-root or external --external-game-root")
+    if horizon_resources_root is not None:
+        horizon_resources_root = horizon_resources_root.resolve()
+        validate_horizon_resources(horizon_resources_root)
     info_path = app / "Info.plist"
     app_info = plistlib.loads(info_path.read_bytes())
     if not app.is_dir() or app.suffix != ".app" or app_info.get("CFBundlePackageType") != "APPL":
@@ -127,6 +138,9 @@ def package_guest(app: Path, framework: Path, output: Path, game_root: Path | No
         if external_index is not None:
             (staged / "WWHDGameAssets.json").write_text(
                 json.dumps(external_index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if horizon_resources_root is not None:
+            destination = staged / "WindCrafter" / "Horizon" / "resources"
+            shutil.copytree(horizon_resources_root, destination, symlinks=True)
         frameworks = staged / "Frameworks"
         frameworks.mkdir(exist_ok=True)
         dest_framework = frameworks / "Guest.framework"
@@ -144,6 +158,8 @@ def package_guest(app: Path, framework: Path, output: Path, game_root: Path | No
         package_ipa.package(staged, output)
     print("Guest.framework: %s" % guest)
     print("Private game assets: %s" % (game_root if game_root else external_game_root or "external Files/Documents/game"))
+    if horizon_resources_root is not None:
+        print("Private Horizon resources: %s" % horizon_resources_root)
 
 
 def main():
@@ -154,13 +170,15 @@ def main():
     parser.add_argument("--external-game-root", type=Path,
                         help="index this local game/ tree, leaving non-executable content for Files/Documents/game")
     parser.add_argument("--external-region", default="USA", help="label recorded in the private asset index")
+    parser.add_argument("--horizon-resources-root", type=Path,
+                        help="locally prepared Minecraft resources; copied into this private IPA only")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--llvm-objdump", default="llvm-objdump")
     parser.add_argument("--llvm-nm", default="llvm-nm")
     args = parser.parse_args()
     try:
         package_guest(args.app, args.guest_framework, args.output, args.game_root, args.llvm_objdump, args.llvm_nm,
-                      args.external_game_root, args.external_region)
+                      args.external_game_root, args.external_region, args.horizon_resources_root)
     except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
 

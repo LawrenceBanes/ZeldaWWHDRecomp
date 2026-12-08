@@ -12,6 +12,7 @@
 namespace touch_controls {
 void set_view(WWTouchControlsView* view);
 void controller_connection_changed(bool connected);
+void refresh_windcrafter_controls();
 }
 #endif
 #endif

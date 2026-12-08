@@ -1,5 +1,9 @@
 # WindCrafter HD Mission 02 — First Contact
 
+## Architecture scope correction
+
+Mission 02 is preserved as a verified **WWHD host integration prototype**, not as a standalone Minecraft implementation. The block actor, Link/camera targeting, render path and native collision registration are reusable host hooks. The current C++ `WorldStore`, local Minecraft block behavior and `blocks.bin` format are fixtures/migration aids only. Horizon's actual runtime must own Minecraft block/item registries, inventory, simulation, world state and durable world persistence. New Minecraft mechanics should wait until the in-process Horizon bridge is communicating through these hooks. See [the Horizon integration report](windcrafter-horizon-integration.md).
+
 ## Current result
 
 Branch `windcrafter/mission-02-first-contact` is based on Mission 01 commit `bbe2a729`.
