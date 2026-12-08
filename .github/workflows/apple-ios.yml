@@ -108,6 +108,16 @@ jobs:
           file target/aarch64-apple-ios/release/libhorizon_windcrafter_bridge.a
           echo "Horizon ARM64 native link requirements: $native_libs"
 
+      - name: Save Horizon iOS Rust build cache
+        if: ${{ always() && inputs.build_windcrafter_horizon_bridge }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/horizon-ios/target
+          key: horizon-ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/horizon/README.md', 'tools/horizon/horizon-windcrafter.patch') }}
+
       - name: Unsigned IPA packager unit checks
         run: |
           python3 tools/installer/test_package_ipa.py

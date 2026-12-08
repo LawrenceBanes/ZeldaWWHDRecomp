@@ -5,7 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include "../input.h"
 #include "../platform/touch_controller_model.h"
-#include "../windcrafter/adapter.hpp"
+#include "windcrafter/adapter.hpp"
 
 using namespace touch_controller;
 
