@@ -60,11 +60,22 @@ jobs:
         if: ${{ inputs.build_windcrafter_horizon_bridge }}
         run: python3 tools/horizon/prepare_source.py "$RUNNER_TEMP/horizon-ios"
 
+      - name: Cache Horizon iOS Rust build
+        if: ${{ inputs.build_windcrafter_horizon_bridge }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/horizon-ios/target
+          key: horizon-ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/horizon/README.md', 'tools/horizon/horizon-windcrafter.patch') }}
+
       - name: Compile Horizon gameplay and bridge for iPhoneOS ARM64
         if: ${{ inputs.build_windcrafter_horizon_bridge }}
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_TERM_COLOR: "never"
           IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         run: |
           set -euo pipefail
